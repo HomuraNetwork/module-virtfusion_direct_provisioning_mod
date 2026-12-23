@@ -3895,7 +3895,8 @@ class VirtfusionDirectProvisioningMod extends Module
         $server_info->traffic_reset = $data->data->traffic->public->currentPeriod->end ?? null;
         $server_info->ipv4_addresses = $server_info->network_addresses->ipv4;
         $server_info->ipv4 = $network->main_ipv4 ?: null;
-        $server_info->ipv6_cidr = $server_info->network_addresses->ipv6_blocks[0] ?? null;
+        $server_info->ipv6_cidr = $server_info->network_addresses->ipv6_addresses[0]
+            ?? ($server_info->network_addresses->ipv6_blocks[0] ?? null);
         $server_info->ipv6 = $server_info->ipv6_cidr
             ? explode('/', $server_info->ipv6_cidr, 2)[0]
             : null;
@@ -4368,7 +4369,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 'primaryCandidates' => $is_admin ? ($network->primary_candidates ?? []) : [],
                 'ipv4Ids' => $is_admin ? ($network->ipv4_ids ?? []) : [],
                 'mainIpv4' => (string) ($network->main_ipv4 ?? ''),
-                'ipv6' => array_values((array) ($network->ipv6_available_blocks ?? [])),
+                'ipv6' => array_values((array) ($network->ipv6_addresses ?? ($network->ipv6_available_blocks ?? []))),
                 'ipv6Available' => !empty($server_info->ipv6_available),
                 'ipv6Enabled' => !empty($server_info->ipv6_enabled),
                 'ipv6Manageable' => !empty($server_info->ipv6_manageable),
@@ -4441,8 +4442,11 @@ class VirtfusionDirectProvisioningMod extends Module
                 $network_fields = $this->primaryAddressFields($addresses);
             }
         }
-        if (isset($primary->ipv6[0]->subnet, $primary->ipv6[0]->cidr)) {
-            $network_fields['virtfusion_ipv6_cidr'] = $primary->ipv6[0]->subnet . '/' . $primary->ipv6[0]->cidr;
+        $network = $this->serverNetwork($server_data->data->network ?? null);
+        $ipv6_display = $network->ipv6_addresses[0]
+            ?? ($network->ipv6_blocks[0] ?? ($primary->ipv6[0]->subnet ?? null));
+        if ($ipv6_display !== null && $ipv6_display !== '') {
+            $network_fields['virtfusion_ipv6_cidr'] = $ipv6_display;
         }
 
         if (empty($network_fields)) {
@@ -4782,12 +4786,12 @@ class VirtfusionDirectProvisioningMod extends Module
                 $network = $this->serverNetwork($state_data->data->network ?? null);
                 $ipv6_available = !empty($network->ipv6_available_blocks)
                     || $this->hostHasIpv6($server_api, $state_data->data);
-                // Old templates omit the field for an already enabled subnet. Keep their default.
+                // IPv6 may only be enabled here; once enabled it remains enabled.
                 if ($ipv6_available) {
-                    if (array_key_exists('ipv6', $post) || ($post['ipv6_choice'] ?? null) === '1') {
-                        $build_params['ipv6'] = $ipv6_requested;
-                    } elseif (!empty($network->ipv6_blocks)) {
+                    if (!empty($network->ipv6_blocks)) {
                         $build_params['ipv6'] = true;
+                    } elseif (array_key_exists('ipv6', $post) || ($post['ipv6_choice'] ?? null) === '1') {
+                        $build_params['ipv6'] = $ipv6_requested;
                     }
                 }
                 if (!empty($ssh_key_ids)) {
@@ -4996,17 +5000,10 @@ class VirtfusionDirectProvisioningMod extends Module
                     $message = Language::_('VirtfusionDirectProvisioningMod.ipAddresses.removed', true);
                 }
             } elseif (in_array($action, ['enable_ipv6', 'disable_ipv6'], true)) {
-                $error = $this->setIpv6Enabled($package, $service, $action === 'enable_ipv6');
-                if ($error) {
-                    $this->Input->setErrors(['api' => ['response' => $error]]);
-                } else {
-                    $message = Language::_(
-                        $action === 'enable_ipv6'
-                            ? 'VirtfusionDirectProvisioningMod.ipAddresses.ipv6_enabled'
-                            : 'VirtfusionDirectProvisioningMod.ipAddresses.ipv6_disabled',
-                        true
-                    );
-                }
+                $this->Input->setErrors(['api' => ['response' => Language::_(
+                    'VirtfusionDirectProvisioningMod.ipAddresses.ipv6_forbidden',
+                    true
+                )]]);
             } elseif (property_exists($service_fields, 'virtfusion_server_id')) {
                 if (is_numeric($service_fields->virtfusion_server_id)) {
                     $server_api = $this->getServerApiFromRow($row);
@@ -5045,7 +5042,7 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         if ($row && !empty($service_fields->virtfusion_server_id)
-            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip', 'enable_ipv6', 'disable_ipv6'], true)) {
+            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip'], true)) {
             $refreshed_server_info = $this->getRemoteServerInfo($row, $service_fields->virtfusion_server_id);
             if ($refreshed_server_info) {
                 $server_info = $refreshed_server_info;
@@ -5172,18 +5169,18 @@ class VirtfusionDirectProvisioningMod extends Module
                 } else {
                     $message = Language::_('VirtfusionDirectProvisioningMod.ipAddresses.removed', true);
                 }
-            } elseif (in_array($action, ['enable_ipv6', 'disable_ipv6'], true)) {
-                $error = $this->setIpv6Enabled($package, $service, $action === 'enable_ipv6');
+            } elseif ($action === 'enable_ipv6') {
+                $error = $this->enableIpv6($package, $service);
                 if ($error) {
                     $this->Input->setErrors(['api' => ['response' => $error]]);
                 } else {
-                    $message = Language::_(
-                        $action === 'enable_ipv6'
-                            ? 'VirtfusionDirectProvisioningMod.ipAddresses.ipv6_enabled'
-                            : 'VirtfusionDirectProvisioningMod.ipAddresses.ipv6_disabled',
-                        true
-                    );
+                    $message = Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_enabled', true);
                 }
+            } elseif ($action === 'disable_ipv6') {
+                $this->Input->setErrors(['api' => ['response' => Language::_(
+                    'VirtfusionDirectProvisioningMod.ipAddresses.ipv6_disable_forbidden',
+                    true
+                )]]);
             } elseif (property_exists($service_fields, 'virtfusion_server_id')) {
                 if (is_numeric($service_fields->virtfusion_server_id)) {
                     $server_api = $this->getServerApiFromRow($row);
@@ -5222,7 +5219,7 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         if ($row && !empty($service_fields->virtfusion_server_id)
-            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip', 'set_primary_ipv4', 'enable_ipv6', 'disable_ipv6'], true)) {
+            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip', 'set_primary_ipv4', 'enable_ipv6'], true)) {
             $refreshed_server_info = $this->getRemoteServerInfo($row, $service_fields->virtfusion_server_id);
             if ($refreshed_server_info) {
                 $server_info = $refreshed_server_info;

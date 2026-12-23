@@ -73,22 +73,24 @@ const ipv6Refresh = vm.runInNewContext('(function (current, state) {' + source.s
 ) + '})');
 const toggle = {checked: false, defaultChecked: true, disabled: false};
 const marker = {};
-const help = {textContent: '', getAttribute: key => key === 'data-vf-help-disable' ? 'disable-helper' : 'enable-helper'};
+const help = {textContent: '', getAttribute: key => key === 'data-vf-help-enabled' ? 'enabled-helper' : 'enable-helper'};
 const option = {querySelector: key => key.includes('toggle') ? toggle : (key.includes('help') ? help : marker)};
 const unavailable = {hidden: false};
 const poll = (ipv6Enabled, ipv6Available) => ipv6Refresh({
     querySelectorAll: selector => selector.includes('unavailable') ? [unavailable] : [option]
 }, {network: {ipv6Enabled, ipv6Available}});
 poll(true, true);
-assert.equal(toggle.checked, false, 'Polling must preserve an unchecked installation choice');
-assert.equal(marker.disabled, false);
+assert.equal(toggle.checked, true);
+assert.equal(toggle.disabled, true, 'Enabled IPv6 cannot be turned off for users.');
+assert.equal(marker.disabled, true);
 assert.equal(unavailable.hidden, true);
 poll(false, false);
 assert.equal(toggle.disabled, true);
 assert.equal(marker.disabled, true);
 assert.equal(unavailable.hidden, false);
-poll(true, true);
-assert.equal(toggle.checked, true);
+poll(false, true);
+assert.equal(toggle.checked, false);
 assert.equal(toggle.disabled, false);
+assert.equal(marker.disabled, false);
 assert.equal(unavailable.hidden, true);
 console.log('IPv6 selection during polling: ok');

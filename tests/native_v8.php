@@ -301,8 +301,6 @@ assertSameValue(['servers/42/interfaces/primary/ipv4', 'POST', ['quantity' => 2]
 assertSameValue(['servers/42/interfaces', 'GET', []], $commands->getInterfaces(42), 'VF 8 inventory endpoint.');
 assertSameValue(['servers/42/interfaces/primary/ipv6', 'POST', []], $commands->attachIpv6(42),
     'VF 8 attach IPv6 subnet endpoint.');
-assertSameValue(['servers/42/interfaces/primary/ipv6', 'DELETE', ['ids' => [300]]],
-    $commands->detachIpv6(42, 'primary', [300]), 'VF 8 detach IPv6 subnet endpoint.');
 
 $vf->failRefresh = false;
 $vf->calls = [];
@@ -351,14 +349,8 @@ $ipv6Api = new class {
     public function attachIpv6($id, $interface = 'primary')
     {
         $this->calls[] = ['attach', $id, $interface];
-        $this->subnets = [['id' => 300, 'subnet' => '2001:db8::', 'cidr' => 64, 'enabled' => true]];
+        $this->subnets = [['id' => 300, 'subnet' => '2001:db8::', 'cidr' => 64, 'enabled' => true, 'addresses' => ['2001:db8::1']]];
         return ['info' => ['http_code' => 201], 'response' => json_encode(['data' => []])];
-    }
-    public function detachIpv6($id, $interface, array $ids)
-    {
-        $this->calls[] = ['detach', $id, $interface, $ids];
-        $this->subnets = [];
-        return ['info' => ['http_code' => 204], 'response' => ''];
     }
 };
 $savedNativeApi = $native->serverApi;
@@ -366,21 +358,15 @@ $native->serverApi = $ipv6Api;
 $ipv6Service = (object) ['id' => 22, 'module_row_id' => 9, 'fields' => [
     (object) ['key' => 'server_id', 'value' => '42']
 ]];
-assertSameValue('', callPrivate($native, 'setIpv6Enabled', [$plan, $ipv6Service, true]),
+assertSameValue('', callPrivate($native, 'enableIpv6', [$plan, $ipv6Service]),
     'Enable IPv6 attaches a subnet through the new interface API.');
 assertSameValue(['attach', 42, 'primary'], $ipv6Api->calls[1], 'Use the documented interface IPv6 attach route.');
-assertSameValue('2001:db8::/64', $native->Services->writes['virtfusion_ipv6_cidr'],
-    'Save the attached IPv6 CIDR to the service snapshot.');
+assertSameValue('2001:db8::1/64', $native->Services->writes['virtfusion_ipv6_cidr'],
+    'Save the attached IPv6 address to the service snapshot.');
 $ipv6Api->calls = [];
-assertSameValue('', callPrivate($native, 'setIpv6Enabled', [$plan, $ipv6Service, false]),
-    'Disable IPv6 detaches the server IPv6 subnets.');
-assertSameValue(['detach', 42, 'primary', [300]], $ipv6Api->calls[1],
-    'Use the documented interface IPv6 detach route and subnet ID.');
-assertSameValue('', $native->Services->writes['virtfusion_ipv6_cidr'], 'Clear the IPv6 snapshot after detach.');
-$ipv6Api->calls = [];
-$ipv6Api->subnets = [['id' => 300, 'subnet' => '2001:db8::', 'cidr' => 64, 'enabled' => true]];
+$ipv6Api->subnets = [['id' => 300, 'subnet' => '2001:db8::', 'cidr' => 64, 'enabled' => true, 'addresses' => ['2001:db8::1']]];
 assertSameValue('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_already_enabled',
-    callPrivate($native, 'setIpv6Enabled', [$plan, $ipv6Service, true]),
+    callPrivate($native, 'enableIpv6', [$plan, $ipv6Service]),
     'Already enabled IPv6 services cannot be enabled again.');
 assertSameValue(false, in_array('attach', array_column($ipv6Api->calls, 0), true),
     'Reject a repeated enable before calling the API.');

@@ -317,12 +317,20 @@ trait VirtfusionModServerTools
         $priority = filter_var($post['priority'] ?? '', FILTER_VALIDATE_INT);
         $version = $post['ipType'] ?? '';
         $min_priority = $admin ? 500 : 900;
-        if (!in_array($protocol, ['tcp', 'udp', 'sctp', 'icmp', 'all', 'gre', 'esp', 'ah', 'ipip', 'l2tp'], true)
+        $protocols = $admin
+            ? ['tcp', 'udp', 'sctp', 'icmp', 'all', 'gre', 'esp', 'ah', 'ipip', 'l2tp']
+            : ['tcp', 'udp', 'icmp'];
+        $actions = $admin ? ['allow', 'deny', 'reject'] : ['allow', 'deny'];
+        if (!in_array($protocol, $protocols, true)
             || (!$native && in_array($protocol, ['gre', 'esp', 'ah', 'ipip', 'l2tp'], true))
             || !in_array($direction, ['in', 'out', 'both'], true)
-            || !in_array($action, ['allow', 'deny', 'reject'], true)
+            || !in_array($action, $actions, true)
             || ($action === 'reject' && (!$native || $direction !== 'out'))
             || !in_array($version, ['4', '6'], true) || $priority < $min_priority || $priority > 1000) {
+            return null;
+        }
+        if (!$admin && (($post['rate'] ?? '') !== '' || ($post['burst'] ?? '') !== ''
+            || isset($post['perSource']) || ($post['icmp_type'] ?? '') !== '' || ($post['icmp_code'] ?? '') !== '')) {
             return null;
         }
         $rule = compact('protocol', 'action', 'direction', 'priority') + [

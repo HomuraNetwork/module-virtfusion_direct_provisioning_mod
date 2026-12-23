@@ -120,6 +120,7 @@ foreach (['never-print-this', '<script>', 'vf_op=grant;', 'vf_op=revoke;', 'vf_o
     assertSameValue(false, str_contains($html, $forbidden), 'Client rendering must omit ' . $forbidden);
 }
 assertSameValue(true, str_contains($html, 'rule_id=8;') && str_contains($html, '900'), 'Show user rule priority.');
+assertSameValue(false, str_contains($html, 'firewall.advanced'), 'Hide native filter options from clients.');
 assertSameValue(true, str_contains($html, 'firewall.managed_rules') && !str_contains($html, '#7') && !str_contains($html, '600'), 'Managed rules omit IDs and priority.');
 assertSameValue(true, str_contains($send('counters'), '123 / 4000'), 'Display scoped counters.');
 foreach (['attach', 'grant', 'revoke', 'disable', 'rule_on', 'rule_off', 'delete', 'unsupported'] as $action) {
@@ -136,7 +137,8 @@ foreach (['firewallUser' => false, 'owner' => ['extRelationId' => 99], 'suspende
 }
 foreach ([['vf_nic' => '0000000000'], ['vf_interface_id' => '99'], ['ipType' => '6'], ['priority' => '499'], ['priority' => '500'],
     ['protocol' => 'icmp'], ['direction' => 'both', 'rate' => '5'], ['destinationPort' => '80-70'],
-    ['rule_action' => 'reject'], ['sourceAddress' => '192.0.2.0/33'], ['rulesets' => [1]]] as $invalid) {
+    ['rule_action' => 'reject'], ['sourceAddress' => '192.0.2.0/33'], ['rulesets' => [1]],
+    ['protocol' => 'all'], ['protocol' => 'sctp'], ['rate' => '5', 'per' => 'second'], ['icmp_type' => '8']] as $invalid) {
     $send('add', $invalid + $tcp);
     assertSameValue([], $transport->writes, 'Invalid input or stale interface.');
 }

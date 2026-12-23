@@ -6,7 +6,7 @@ $vf_network = $server_info->network_addresses ?? (object) [
 ];
 $vf_ipv6_available = !empty($server_info->ipv6_available);
 $vf_ipv6_enabled = !empty($server_info->ipv6_enabled);
-$vf_ipv6_display = $vf_network->ipv6_available_blocks ?? [];
+$vf_ipv6_display = $vf_network->ipv6_addresses ?? ($vf_network->ipv6_available_blocks ?? []);
 $vf_is_admin = !empty($is_admin);
 $vf_os_prefix = $vf_is_admin ? 'virtfusionAdminOs' : 'virtfusionClientOs';
 $vf_ipv4_display = $vf_network->ipv4 ?? [];
@@ -28,7 +28,9 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                             <li class="mb-2 d-flex align-items-center justify-content-between gap-2" data-vf-network-address="<?php echo $this->Html->safe($vf_address); ?>">
                                 <span class="d-flex flex-wrap align-items-center gap-2">
                                     <code class="text-break" data-vf-ip-address><?php echo $this->Html->safe($vf_address); ?></code>
+                                    <?php if ($vf_is_admin) { ?>
                                     <span class="badge bg-secondary badge-secondary" data-vf-ip-main <?php echo $vf_address === $vf_main_ipv4 ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.main_badge'); ?></span>
+                                    <?php } ?>
                                 </span>
                                 <?php if ($vf_is_admin) { ?>
                                     <?php $this->Form->create($_SERVER['REQUEST_URI']); ?>
@@ -106,28 +108,17 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                             : 'VirtfusionDirectProvisioningMod.tabManage.ipv6_not_available');
                     ?></span>
                     <div class="small text-muted mb-2" data-vf-ipv6-available-note <?php echo $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_available'); ?></div>
-                    <?php if ($vf_ipv6_available) { ?>
+                    <?php if ($vf_is_admin && $vf_ipv6_available && !$vf_ipv6_enabled) { ?>
                         <?php $this->Form->create($_SERVER['REQUEST_URI'], ['class' => 'd-inline']); ?>
-                        <input type="hidden" name="action" value="<?php echo $vf_ipv6_enabled ? 'disable_ipv6' : 'enable_ipv6'; ?>" data-vf-ipv6-action-value>
+                        <input type="hidden" name="action" value="enable_ipv6" data-vf-ipv6-action-value>
                         <button
                             type="submit"
-                            class="btn btn-sm <?php echo $vf_ipv6_enabled ? 'btn-outline-danger' : 'btn-outline-primary'; ?>"
+                            class="btn btn-sm btn-outline-primary"
                             data-vf-ipv6-choice-open="<?php echo $vf_os_prefix; ?>"
-                            data-vf-ipv6-choice-action="<?php echo $vf_ipv6_enabled ? 'disable' : 'enable'; ?>"
-                            data-vf-label-enable="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6'); ?>"
-                            data-vf-label-disable="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.disable_ipv6'); ?>"
-                            data-vf-confirm-enable="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6_confirm'); ?>"
-                            data-vf-confirm-disable="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.disable_ipv6_confirm'); ?>"
-                            data-vf-confirm="<?php $this->_($vf_ipv6_enabled
-                                ? 'VirtfusionDirectProvisioningMod.ipAddresses.disable_ipv6_confirm'
-                                : 'VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6_confirm'); ?>"
-                            <?php echo $vf_ipv6_enabled ? 'data-vf-confirm-danger="true"' : ''; ?>
                             <?php echo !empty($tasks_locked) ? 'disabled' : ''; ?>
                         >
                             <i class="fas fa-network-wired" aria-hidden="true"></i>
-                            <span data-vf-ipv6-action-label><?php $this->_($vf_ipv6_enabled
-                                ? 'VirtfusionDirectProvisioningMod.ipAddresses.disable_ipv6'
-                                : 'VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6'); ?></span>
+                            <span data-vf-ipv6-action-label><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6'); ?></span>
                         </button>
                         <?php $this->Form->end(); ?>
                     <?php } ?>

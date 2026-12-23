@@ -199,7 +199,8 @@ class FakeLiveServerApi
                                 'subnet' => '2001:db8:42::',
                                 'cidr' => 64,
                                 'enabled' => $this->ipv6Enabled,
-                                'gateway' => '2001:db8:42::1'
+                                'gateway' => '2001:db8:42::1',
+                                'addresses' => ['2001:db8:42::1']
                             ]],
                             'inAverage' => 1000,
                             'outAverage' => 1000
@@ -712,6 +713,7 @@ assertSameValue(23.9, $live_info->resource_usage->memory, 'Memory utilization mu
 assertSameValue(27.2, $live_info->resource_usage->disk, 'Disk utilization must use the guest root filesystem.');
 assertSameValue(['192.0.2.42'], $live_info->network_addresses->ipv4, 'Manage must expose a flat remote IPv4 list.');
 assertSameValue(['2001:db8:42::/64'], $live_info->network_addresses->ipv6_blocks, 'Manage must expose remote IPv6 blocks.');
+assertSameValue(['2001:db8:42::1/64'], $live_info->network_addresses->ipv6_addresses, 'Manage must expose IPv6 addresses with prefixes.');
 assertSameValue(true, $live_info->ipv6_available, 'An assigned IPv6 block must be recognized as available.');
 assertSameValue(true, $live_info->ipv6_enabled, 'An enabled IPv6 block must be recognized as active.');
 $disabled_ipv6_module = (new ReflectionClass(TestableVirtfusionModule::class))->newInstanceWithoutConstructor();
@@ -961,7 +963,7 @@ assertSameValue(
         'name' => 'Rebuilt server',
         'hostname' => 'new.example.com',
         'email' => false,
-        'ipv6' => false,
+        'ipv6' => true,
         'sshKeys' => [19]
     ],
     $build_api->builds[0]['vars'],
@@ -1114,8 +1116,8 @@ $disabled_ipv6_build = callPrivate($build_module, 'handleServerAction', [
     ],
     $capable_disabled_ipv6_info
 ]);
-assertSameValue('build', $disabled_ipv6_build['type'], 'A client may rebuild an IPv6-capable service without enabling IPv6.');
-assertSameValue(false, $build_api->builds[5]['vars']['ipv6'], 'An unchecked rebuild option turns active IPv6 off.');
+assertSameValue('build', $disabled_ipv6_build['type'], 'A client may rebuild an IPv6-enabled service without disabling it.');
+assertSameValue(true, $build_api->builds[5]['vars']['ipv6'], 'An enabled rebuild keeps IPv6 enabled.');
 $build_api->ipv6Enabled = false;
 $enabled_ipv6_build = callPrivate($build_module, 'handleServerAction', [
     (object) ['meta' => (object) ['hostname' => 'vf.example.com']],
@@ -1793,7 +1795,7 @@ assertSameValue(
         && strpos($os_build_options_template, 'class="vf-ipv6-copy"') !== false
         && strpos($os_build_options_template, 'class="vf-network-options"') !== false
         && strpos($os_build_options_template, 'network_settings') !== false
-        && strpos($os_build_options_template, 'checked disabled') === false
+        && strpos($os_build_options_template, 'checked disabled') !== false
         && strpos($os_build_options_template, 'data-vf-ipv6-choice') !== false
         && strpos($os_build_options_template, 'data-vf-ipv6-unavailable') !== false
         && strpos($os_build_options_template, 'ipv6_not_available_help') !== false
@@ -1825,7 +1827,8 @@ assertSameValue(
         && strpos($manage_ajax_template, 'state.network.ipv6Available') !== false
         && strpos($network_template, 'virtfusionOsInstallers') === false
         && strpos($network_template, 'enable_ipv6') !== false
-        && strpos($network_template, 'disable_ipv6') !== false
+        && strpos($network_template, 'if ($vf_is_admin && $vf_ipv6_available && !$vf_ipv6_enabled)') !== false
+        && strpos($network_template, 'disable_ipv6') === false
         && strpos($network_template, 'port_speed_inbound') !== false
         && strpos($network_template, 'port_speed_outbound') !== false
         && strpos($network_template, "['main', 'base', 'extra', 'ipv6']") === false,

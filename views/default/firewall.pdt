@@ -114,9 +114,6 @@ $nic = $nic ?? null;
                     <?php if ($nic->pending === true || $admin) {
                         $button('apply', null, true, 'primary');
                     } ?>
-                    <?php if ($native) {
-                        $button('counters', null, false, 'secondary');
-                    } ?>
                 </div>
                 <?php if (!$switchable) { ?>
                     <div class="small text-muted mb-2"><?php echo $t('switch_unavailable'); ?></div>
@@ -228,7 +225,12 @@ $nic = $nic ?? null;
                     <strong><?php echo $t('user_rules'); ?></strong>
                     <div class="small text-muted"><?php echo $t('rules_help'); ?></div>
                 </div>
-                <span class="badge bg-light text-dark border"><?php echo count($standardRules); ?></span>
+                <div class="d-flex align-items-center gap-2">
+                    <?php if ($native) {
+                        $button('counters', null, false, 'secondary');
+                    } ?>
+                    <span class="badge bg-light text-dark border"><?php echo count($standardRules); ?></span>
+                </div>
             </div>
             <div class="card-body p-0">
                 <?php echo $renderRules($standardRules, 'empty_custom'); ?>
@@ -261,8 +263,12 @@ $nic = $nic ?? null;
                     <?php
                     $options = [
                         'direction' => ['in', 'out', 'both'],
-                        'rule_action' => $native ? ['allow', 'deny', 'reject'] : ['allow', 'deny'],
-                        'protocol' => array_merge(['tcp', 'udp', 'sctp', 'icmp', 'all'], $native ? ['gre', 'esp', 'ah', 'ipip', 'l2tp'] : []),
+                        'rule_action' => $admin
+                            ? ($native ? ['allow', 'deny', 'reject'] : ['allow', 'deny'])
+                            : ['allow', 'deny'],
+                        'protocol' => $admin
+                            ? array_merge(['tcp', 'udp', 'sctp', 'icmp', 'all'], $native ? ['gre', 'esp', 'ah', 'ipip', 'l2tp'] : [])
+                            : ['tcp', 'udp', 'icmp'],
                         'ipType' => ['4', '6']
                     ];
                     foreach ($options as $name => $choices) { ?>
@@ -298,7 +304,7 @@ $nic = $nic ?? null;
                         </div>
                     <?php } ?>
                 </div>
-                <?php if ($native) { ?>
+                <?php if ($admin && $native) { ?>
                     <details class="mt-3">
                         <summary class="small text-muted"><?php echo $t('advanced'); ?></summary>
                         <div class="row g-3 mt-1">
