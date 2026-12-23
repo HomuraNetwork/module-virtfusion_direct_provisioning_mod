@@ -44,7 +44,7 @@ $fw_esc = fn($value) => $this->Html->safe((string) $value);
 $fw_t = fn($key) => $fw_esc(Language::_('VirtfusionDirectProvisioningMod.firewall.' . $key, true));
 
 $fw_start = function ($op, $ruleId = null) use ($nic) {
-    $this->Form->create(null, ['class' => 'vf-form-inline']);
+    $this->Form->create(null);
     $this->Form->fieldHidden('vf_op', $op);
     if ($nic && !in_array($op, ['grant', 'revoke'], true)) {
         $this->Form->fieldHidden('vf_nic', $nic->tag);
@@ -86,6 +86,18 @@ $fw_state_chip = function ($value, $onKey = 'enabled', $offKey = 'disabled') use
         <?php echo is_bool($value) ? $fw_t($value ? $onKey : $offKey) : ' — '; ?>
     </span>
 <?php };
+// Segmented radio group (plain CSS on radio inputs, no Bootstrap JS/classes).
+$fw_segment = function ($name, array $choices, $current) use ($fw_esc, $fw_t) { ?>
+    <div class="vf-seg" role="radiogroup" aria-label="<?php echo $fw_t($name); ?>">
+        <?php foreach ($choices as $value => $label) { ?>
+            <input type="radio" id="vf-r-<?php echo $fw_esc($name . '-' . $value); ?>"
+                name="<?php echo $fw_esc($name); ?>" value="<?php echo $fw_esc($value); ?>"
+                <?php echo (string) $current === (string) $value ? 'checked' : ''; ?>>
+            <label for="vf-r-<?php echo $fw_esc($name . '-' . $value); ?>"><?php echo $fw_esc($label); ?></label>
+        <?php } ?>
+    </div>
+<?php };
+$fw_defaults = ['direction' => 'both', 'rule_action' => 'allow', 'protocol' => 'tcp', 'ipType' => '4'];
 
 $fw_user_rules = [];
 $fw_managed_rules = [];
@@ -100,117 +112,128 @@ unset($fw_rule);
 $fw_dir_icons = ['in' => 'dir-in', 'out' => 'dir-out', 'both' => 'dir-both'];
 $fw_act_icons = ['allow' => 'check', 'deny' => 'ban', 'reject' => 'arrow'];
 $fw_render_rules = function (array $fw_ruleList, $fw_emptyKey, $fw_show_priority)
-use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button, $fw_state_chip, $fw_dir_icons, $fw_act_icons) {
+use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button, $fw_state_chip) {
     // Show rules in the order they execute. Keep the API objects untouched.
     $sorted = array_values($fw_ruleList);
     usort($sorted, static fn($left, $right)
         => ((int) ($left->priority ?? 100000)) <=> ((int) ($right->priority ?? 100000)));
-    ?>
-    <?php if (!$sorted) { ?>
-        <div class="list-group-item text-center text-muted py-4"><?php echo $fw_t($fw_emptyKey); ?></div>
-    <?php } ?>
-    <?php foreach ($sorted as $fw_rule) {
-        $fw_managed = ($fw_rule->locked ?? null) !== false || isset($fw_rule->rulesetId);
-        $fw_rid = (int) $fw_rule->id;
-        $fw_rule_enabled = $fw_rule->enabled ?? null;
-        $fw_action = strtolower((string) ($fw_rule->action ?? ''));
-        $fw_protocol = strtolower((string) ($fw_rule->protocol ?? ''));
-        $fw_direction = strtolower((string) ($fw_rule->direction ?? ''));
-        $fw_source = (string) ($fw_rule->sourceAddress ?? '*');
-        $fw_destination = (string) ($fw_rule->destinationAddress ?? '*');
-        $fw_source_port = $fw_rule->sourcePort ?? null;
-        $fw_destination_port = $fw_rule->destinationPort ?? null;
-        $fw_ipv = $fw_rule->ipType ?? null;
+    if (!$sorted) {
         ?>
-        <li class="list-group-item vf-row<?php echo $fw_managed ? ' vf-row--managed' : ''; ?>">
-            <div class="vf-row-main">
-                <div class="vf-meta">
-                    <?php if ($fw_action !== '') { ?>
-                        <span class="badge vf-chip vf-act vf-act--<?php echo $fw_esc($fw_action); ?>">
-                            <?php echo $fw_icon($fw_act_icons[$fw_action] ?? 'shield'); ?>
-                            <?php echo $fw_esc($fw_action); ?>
-                        </span>
-                    <?php } else { ?>
-                        <span class="badge vf-chip vf-act vf-act--none"><?php echo $fw_icon('shield'); ?></span>
-                    <?php } ?>
-                    <?php if ($fw_protocol !== '') { ?>
-                        <span class="badge vf-chip vf-chip--soft vf-proto"><?php echo $fw_esc($fw_protocol); ?></span>
-                    <?php } ?>
-                    <?php if ($fw_direction !== '') { ?>
-                        <span class="vf-dir">
-                            <?php echo $fw_icon($fw_dir_icons[$fw_direction] ?? 'arrow'); ?>
-                            <?php echo $fw_esc($fw_direction); ?>
-                        </span>
-                    <?php } ?>
-                    <?php if ($fw_ipv === '4' || $fw_ipv === '6' || $fw_ipv === 4 || $fw_ipv === 6) { ?>
-                        <span class="badge vf-chip vf-chip--off">IPv<?php echo $fw_esc($fw_ipv); ?></span>
-                    <?php } ?>
-                    <?php if ($fw_managed) { ?>
-                        <span class="badge vf-chip vf-chip--off"><?php echo $fw_icon('lock'); ?><?php echo $fw_t('managed'); ?></span>
-                    <?php } elseif ($fw_show_priority && isset($fw_rule->priority)) { ?>
-                        <span class="vf-pri"><?php echo (int) $fw_rule->priority; ?></span>
-                    <?php } ?>
-                </div>
-                <div class="vf-flows">
-                    <span class="vf-flow">
-                        <span class="vf-flow-label"><?php echo $fw_t('source'); ?></span>
-                        <?php if ($fw_source === '*' || $fw_source === '') { ?>
-                            <span class="text-muted"><?php echo $fw_t('any'); ?></span>
-                        <?php } else { ?>
-                            <code><?php echo $fw_esc($fw_source); ?></code>
-                        <?php } ?>
-                        <?php if ($fw_source_port !== null && $fw_source_port !== '') { ?>
-                            <span class="text-muted">: <?php echo $fw_esc($fw_source_port); ?></span>
-                        <?php } ?>
-                    </span>
-                    <span class="text-muted vf-arrow"><?php echo $fw_icon('arrow'); ?></span>
-                    <span class="vf-flow">
-                        <span class="vf-flow-label"><?php echo $fw_t('destination'); ?></span>
-                        <?php if ($fw_destination === '*' || $fw_destination === '') { ?>
-                            <span class="text-muted"><?php echo $fw_t('any'); ?></span>
-                        <?php } else { ?>
-                            <code><?php echo $fw_esc($fw_destination); ?></code>
-                        <?php } ?>
-                        <?php if ($fw_destination_port !== null && $fw_destination_port !== '') { ?>
-                            <span class="text-muted">: <?php echo $fw_esc($fw_destination_port); ?></span>
-                        <?php } ?>
-                    </span>
-                </div>
-                <?php if (isset($fw_rule->icmp->type) || isset($fw_rule->rateLimit->rate)) { ?>
-                    <div class="vf-extra small text-muted">
-                        <?php if (isset($fw_rule->icmp->type)) { ?>
-                            <span>ICMP <code><?php echo (int) $fw_rule->icmp->type . '/' . $fw_esc($fw_rule->icmp->code ?? '*'); ?></code></span>
-                        <?php } ?>
-                        <?php if (isset($fw_rule->rateLimit->rate)) { ?>
-                            <span><?php echo $fw_t('rate'); ?>: <code><?php echo (int) $fw_rule->rateLimit->rate . '/' . $fw_esc($fw_rule->rateLimit->per ?? ''); ?></code></span>
-                            <?php if (!empty($fw_rule->rateLimit->perSource)) { ?><span><?php echo $fw_t('per_source'); ?></span><?php } ?>
-                            <?php if (isset($fw_rule->rateLimit->burst)) { ?><span><?php echo $fw_t('burst'); ?> <code><?php echo (int) $fw_rule->rateLimit->burst; ?></code></span><?php } ?>
-                        <?php } ?>
-                    </div>
+        <div class="card-body text-center text-muted py-4"><?php echo $fw_t($fw_emptyKey); ?></div>
+        <?php
+        return;
+    }
+    $fw_act_icons = ['allow' => 'check', 'deny' => 'ban', 'reject' => 'arrow'];
+    ?>
+    <div class="table-responsive">
+        <table class="table table-sm mb-0 vf-rules-table">
+            <thead>
+                <tr>
+                    <th scope="col"><?php echo $fw_t('source'); ?></th>
+                    <th scope="col"><?php echo $fw_t('destination'); ?></th>
+                    <th scope="col"><?php echo $fw_t('protocol'); ?></th>
+                    <th scope="col"><?php echo $fw_t('rule_action'); ?></th>
+                    <th scope="col"><?php echo $fw_t('direction'); ?></th>
+                    <th scope="col"></th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($sorted as $fw_rule) {
+                    $fw_managed = ($fw_rule->locked ?? null) !== false || isset($fw_rule->rulesetId);
+                    $fw_rid = (int) $fw_rule->id;
+                    $fw_rule_enabled = $fw_rule->enabled ?? null;
+                    $fw_action = strtolower((string) ($fw_rule->action ?? ''));
+                    $fw_protocol = strtolower((string) ($fw_rule->protocol ?? ''));
+                    $fw_direction = strtolower((string) ($fw_rule->direction ?? ''));
+                    $fw_source = (string) ($fw_rule->sourceAddress ?? '*');
+                    $fw_destination = (string) ($fw_rule->destinationAddress ?? '*');
+                    $fw_source_port = $fw_rule->sourcePort ?? null;
+                    $fw_destination_port = $fw_rule->destinationPort ?? null;
+                    $fw_ipv = $fw_rule->ipType ?? null;
+                    ?>
+                    <tr class="vf-rule-row<?php echo $fw_managed ? ' vf-rule-row--locked' : ''; ?>">
+                        <td>
+                            <?php if ($fw_source === '*' || $fw_source === '') { ?>
+                                <span class="text-muted"><?php echo $fw_t('any'); ?></span>
+                            <?php } else { ?>
+                                <code><?php echo $fw_esc($fw_source); ?></code>
+                            <?php } ?>
+                            <?php if ($fw_source_port !== null && $fw_source_port !== '') { ?>
+                                <span class="text-muted">: <?php echo $fw_esc($fw_source_port); ?></span>
+                            <?php } ?>
+                        </td>
+                        <td>
+                            <?php if ($fw_destination === '*' || $fw_destination === '') { ?>
+                                <span class="text-muted"><?php echo $fw_t('any'); ?></span>
+                            <?php } else { ?>
+                                <code><?php echo $fw_esc($fw_destination); ?></code>
+                            <?php } ?>
+                            <?php if ($fw_destination_port !== null && $fw_destination_port !== '') { ?>
+                                <span class="text-muted">: <?php echo $fw_esc($fw_destination_port); ?></span>
+                            <?php } ?>
+                        </td>
+                        <td>
+                            <?php if ($fw_protocol !== '') { ?>
+                                <span class="vf-proto"><?php echo $fw_esc(strtoupper($fw_protocol)); ?></span>
+                            <?php } ?>
+                            <?php if ($fw_ipv === '4' || $fw_ipv === '6' || $fw_ipv === 4 || $fw_ipv === 6) { ?>
+                                <span class="text-muted small">IPv<?php echo $fw_esc($fw_ipv); ?></span>
+                            <?php } ?>
+                            <?php if (isset($fw_rule->icmp->type)) { ?>
+                                <div class="small text-muted">ICMP <?php echo (int) $fw_rule->icmp->type . '/' . $fw_esc($fw_rule->icmp->code ?? '*'); ?></div>
+                            <?php } ?>
+                            <?php if (isset($fw_rule->rateLimit->rate)) { ?>
+                                <div class="small text-muted">
+                                    <?php echo $fw_t('rate'); ?>: <?php echo (int) $fw_rule->rateLimit->rate . '/' . $fw_esc($fw_rule->rateLimit->per ?? ''); ?>
+                                    <?php if (!empty($fw_rule->rateLimit->perSource)) { echo ' · ' . $fw_t('per_source'); } ?>
+                                    <?php if (isset($fw_rule->rateLimit->burst)) { echo ' · ' . $fw_t('burst') . ' ' . (int) $fw_rule->rateLimit->burst; } ?>
+                                </div>
+                            <?php } ?>
+                            <?php if (!$native && ($fw_rule->engine ?? '') === 'native') { ?>
+                                <div class="small vf-native-warn"><?php echo $fw_icon('warn'); ?><?php echo $fw_t('native_only'); ?></div>
+                            <?php } ?>
+                        </td>
+                        <td>
+                            <?php if ($fw_action !== '') { ?>
+                                <span class="badge vf-chip vf-act vf-act--<?php echo $fw_esc($fw_action === 'allow' || $fw_action === 'deny' || $fw_action === 'reject' ? $fw_action : 'none'); ?>">
+                                    <?php echo $fw_icon($fw_act_icons[$fw_action] ?? 'shield'); ?>
+                                    <?php echo $fw_esc($fw_action); ?>
+                                </span>
+                            <?php } ?>
+                        </td>
+                        <td class="text-muted small"><?php echo $fw_esc(strtoupper($fw_direction)); ?></td>
+                        <td class="vf-right">
+                            <div class="vf-rule-tools">
+                                <?php if ($fw_managed) { ?>
+                                    <?php $fw_state_chip($fw_rule_enabled, 'on', 'off'); ?>
+                                    <span class="vf-locked" title="<?php echo $fw_t('locked'); ?>">
+                                        <?php echo $fw_icon('lock'); ?><?php echo $fw_t('locked'); ?>
+                                    </span>
+                                <?php } else { ?>
+                                    <?php if ($fw_rule_enabled === false) {
+                                        $fw_state_chip(false, 'on', 'off');
+                                    } ?>
+                                    <?php if ($admin && $fw_show_priority && isset($fw_rule->priority)) { ?>
+                                        <span class="vf-pri"><?php echo (int) $fw_rule->priority; ?></span>
+                                    <?php } ?>
+                                    <?php if (is_bool($fw_rule_enabled)) {
+                                        $fw_icon_button($fw_rule_enabled ? 'rule_off' : 'rule_on', $fw_rid, 'primary');
+                                    } ?>
+                                    <?php $fw_icon_button('delete', $fw_rid, 'danger', true); ?>
+                                <?php } ?>
+                            </div>
+                        </td>
+                    </tr>
                 <?php } ?>
-                <?php if (!$native && ($fw_rule->engine ?? '') === 'native') { ?>
-                    <div class="small vf-native-warn"><?php echo $fw_icon('warn'); ?><?php echo $fw_t('native_only'); ?></div>
-                <?php } ?>
-            </div>
-            <div class="vf-row-side">
-                <?php $fw_state_chip($fw_rule_enabled, 'on', 'off'); ?>
-                <div class="vf-rule-tools">
-                    <?php if ($admin || !$fw_managed) {
-                        if (is_bool($fw_rule_enabled)) {
-                            $fw_icon_button($fw_rule_enabled ? 'rule_off' : 'rule_on', $fw_rid, 'primary');
-                        }
-                        $fw_icon_button('delete', $fw_rid, 'danger', true);
-                    } ?>
-                </div>
-            </div>
-        </li>
-    <?php } ?>
+            </tbody>
+        </table>
+    </div>
     <?php
 };
 ?>
 <style>
 /* Firewall rules and controls. The structure leans on Bootstrap components
-   (card, list-group, badge, btn, alert, form-control) that exist in both the
+   (card, table, badge, btn, alert, form-control) that exist in both the
    BS4 client theme and BS5 Meridian/Paradigm, so each portal renders them with
    its own native look. Only the pieces Bootstrap lacks are defined here. */
 .vf-fw {
@@ -252,11 +275,11 @@ html[data-bs-theme="dark"] .vf-fw .vf-chip--soft { background: rgba(13, 110, 253
 .vf-fw .vf-dot--off { background: #94a3b8; }
 .vf-fw .vf-dot--unknown { background: #f0ad4e; }
 .vf-fw .vf-if-tag { font-family: var(--fw-mono); font-size: .74rem; color: var(--fw-muted); }
-/* Rule rows */
-.vf-fw .vf-row { display: flex; gap: 1rem; align-items: center; }
-.vf-fw .vf-row-managed .vf-row-main { position: relative; }
-.vf-fw .vf-row-main { flex: 1 1 auto; min-width: 0; }
-.vf-fw .vf-row-side { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: .55rem; }
+/* Rule table */
+.vf-fw .vf-rules-table { font-size: .86rem; }
+.vf-fw .vf-rules-table th { font-size: .68rem; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; color: var(--fw-muted); white-space: nowrap; }
+.vf-fw .vf-rules-table td { vertical-align: middle; }
+.vf-fw .vf-right { text-align: right; white-space: nowrap; }
 .vf-fw .vf-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .vf-fw .vf-act { letter-spacing: .06em; text-transform: uppercase; font-size: .7rem; }
 .vf-fw .vf-act--allow { background: rgba(25, 135, 84, .14); color: #14663f; }
@@ -271,22 +294,27 @@ html[data-theme="dark"] .vf-fw .vf-act--reject,
 html[data-bs-theme="dark"] .vf-fw .vf-act--reject { color: #fde68a; }
 html[data-theme="dark"] .vf-fw .vf-act--none,
 html[data-bs-theme="dark"] .vf-fw .vf-act--none { color: #cbd5e1; }
-.vf-fw .vf-proto { font-family: var(--fw-mono); }
-.vf-fw .vf-dir { display: inline-flex; align-items: center; gap: .28rem; font-size: .7rem; font-weight: 650; color: var(--fw-muted); border: 1px solid var(--fw-line); border-radius: 6px; padding: .06rem .45rem; }
+.vf-fw .vf-proto { font-family: var(--fw-mono); font-weight: 650; }
 .vf-fw .vf-pri { font-family: var(--fw-mono); font-size: .74rem; color: var(--fw-muted); }
-.vf-fw .vf-flows { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; margin-top: .35rem; }
-.vf-fw .vf-flow { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; min-width: 0; }
-.vf-fw .vf-flow-label { font-size: .66rem; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; color: var(--fw-muted); }
-.vf-fw .vf-arrow { font-size: .8rem; }
-.vf-fw .vf-extra { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .32rem; }
-.vf-fw .vf-extra code { color: inherit; }
-.vf-fw .vf-native-warn { display: flex; align-items: center; gap: .35rem; margin-top: .32rem; color: #b45309; }
-.vf-fw .vf-rule-tools { display: flex; gap: .3rem; }
+.vf-fw .vf-rule-tools { display: inline-flex; align-items: center; justify-content: flex-end; gap: .35rem; }
 .vf-fw .vf-icon-btn { width: 2rem; height: 2rem; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: .8rem; }
-.vf-fw .vf-form-inline { display: flex; gap: .5rem; align-items: center; margin: 0; }
-.vf-fw .vf-nic-select { width: auto; min-width: 11rem; }
+.vf-fw .vf-locked { display: inline-flex; align-items: center; gap: .3rem; font-size: .74rem; color: var(--fw-muted); }
+.vf-fw .vf-native-warn { display: flex; align-items: center; gap: .35rem; color: #b45309; }
+.vf-fw .vf-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.vf-fw .vf-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.vf-fw .vf-grow { flex: 1 1 auto; }
+/* Segmented radio group */
+.vf-fw .vf-seg { display: flex; border: 1px solid var(--fw-line); border-radius: 6px; overflow: hidden; background: transparent; }
+.vf-fw .vf-seg input { position: absolute; opacity: 0; width: 0; height: 0; }
+.vf-fw .vf-seg label { flex: 1 1 0; margin: 0; text-align: center; padding: .34rem .5rem; font-size: .76rem; font-weight: 650; letter-spacing: .03em; color: var(--fw-muted); cursor: pointer; user-select: none; border-left: 1px solid var(--fw-line); white-space: nowrap; }
+.vf-fw .vf-seg label:first-of-type { border-left: 0; }
+.vf-fw .vf-seg input:checked + label { background: var(--fw-blue); color: #fff; }
+.vf-fw .vf-seg input:focus-visible + label { outline: 2px solid var(--fw-blue); outline-offset: -2px; }
+.vf-fw .vf-pair { display: flex; align-items: stretch; }
+.vf-fw .vf-pair input.form-control { border-radius: 6px 0 0 6px; }
+.vf-fw .vf-pair input.vf-port-input { flex: 0 0 6.5rem; width: 6.5rem; border-left: 0; border-radius: 0 6px 6px 0; }
+.vf-fw .vf-pair .vf-sep { display: flex; align-items: center; padding: 0 .45rem; color: var(--fw-muted); border-top: 1px solid var(--fw-line); border-bottom: 1px solid var(--fw-line); font-size: .8rem; }
 /* Popout panes (details based, no JavaScript, identical in BS4 and BS5) */
-.vf-fw .vf-add-row { padding: .65rem 1.25rem .55rem; }
 .vf-fw .vf-add-toggle { white-space: nowrap; }
 .vf-fw .vf-add-panel { border-top: 1px dashed var(--fw-line); margin-top: .8rem; padding-top: .8rem; }
 .vf-fw details.vf-popout > summary { list-style: none; cursor: pointer; }
@@ -299,11 +327,5 @@ html[data-bs-theme="dark"] .vf-fw .vf-act--none { color: #cbd5e1; }
 .vf-fw .vf-builder-foot {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem;
     margin-top: .95rem; padding-top: .8rem; border-top: 1px dashed var(--fw-line);
-}
-@media (max-width: 720px) {
-    .vf-fw .vf-row { flex-direction: column; align-items: stretch; gap: .5rem; }
-    .vf-fw .vf-row-side { flex-direction: row; justify-content: space-between; width: 100%; }
-    .vf-fw .vf-arrow { display: none; }
-    .vf-fw .vf-toolbar .form-control { min-width: 0; flex: 1 1 auto; }
 }
 </style>

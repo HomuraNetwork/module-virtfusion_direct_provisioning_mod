@@ -271,6 +271,19 @@ trait VirtfusionModServerTools
                     $this->log($row->meta->hostname . '| firewall ' . $op, $this->httpSummary($reply)
                         . ' server=' . $id . ' interface=' . $nic->id . ' actor=' . ($admin ? 'staff' : 'owner'),
                         'output', $result['level'] === 'success');
+                    // Saving a rule change applies it right away; some rules may still
+                    // require a restart from the VirtFusion control panel.
+                    if ($result['level'] === 'success'
+                        && in_array($op, ['enable', 'disable', 'add', 'rule_on', 'rule_off', 'delete', 'attach'], true)) {
+                        $apply_reply = $api->applyFirewall($id, $tag);
+                        $apply_result = $this->firewallResult('apply', $apply_reply);
+                        $this->log($row->meta->hostname . '| firewall apply', $this->httpSummary($apply_reply)
+                            . ' server=' . $id . ' interface=' . $nic->id . ' actor=' . ($admin ? 'staff' : 'owner'),
+                            'output', $apply_result['level'] === 'success');
+                        $result = $apply_result['level'] === 'success'
+                            ? ['level' => 'success', 'notice' => 'saved_applied']
+                            : ['level' => 'warning', 'notice' => 'saved'];
+                    }
                     $this->releaseOperationLock($lock);
                     $lock = null;
                     $fresh = $this->firewallPage($package, $service, ['vf_nic' => $tag], $admin);

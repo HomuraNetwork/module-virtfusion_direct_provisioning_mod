@@ -19,11 +19,15 @@ class ToolsHttp extends VirtfusionApi
         ['id' => 8, 'enabled' => true, 'locked' => false, 'priority' => 900, 'protocol' => 'tcp', 'destinationPort' => '443']
     ];
     public $status = 200, $body = [], $readError = false;
+    public $applyStatus = null, $applyBody = null;
     public function __construct() {}
     public function submit($command, $type = 'GET', array $args = [])
     {
         if ($type !== 'GET') {
             $this->writes[] = [$command, $type, $args];
+            if (str_ends_with($command, '/apply') && $this->applyStatus !== null) {
+                return ['info' => ['http_code' => $this->applyStatus], 'response' => json_encode($this->applyBody)];
+            }
             return ['info' => ['http_code' => $this->status], 'response' => json_encode($this->body)];
         }
         $this->reads[] = $command;
@@ -75,6 +79,8 @@ defined('DS') || define('DS', DIRECTORY_SEPARATOR);
 $tools = (new ReflectionClass(ServerToolsModule::class))->newInstanceWithoutConstructor();
 $tools->rows[9] = (object) ['id' => 9, 'meta' => (object) ['hostname' => 'vf.example']];
 $tools->serverApi = new VirtfusionServer($transport = new ToolsHttp());
+$transport->applyStatus = 200;
+$transport->applyBody = ['applied' => true];
 $customer = (object) [
     'id' => 31, 'status' => 'active', 'module_row_id' => 9, 'client_id' => 17, 'package' => $plan,
     'fields' => [(object) ['key' => 'server_id', 'value' => 42]]
@@ -146,7 +152,8 @@ assertSameValue([['servers/42/firewall/1111111111/rules', 'POST', [
     'protocol' => 'tcp', 'action' => 'allow', 'direction' => 'in', 'priority' => 900,
     'ipType' => 4, 'enabled' => true, 'locked' => false, 'sourceAddress' => '192.0.2.0/24',
     'destinationPort' => '443'
-]]], $transport->writes, 'Client creates only an unlocked single rule with the panel API.');
+]], ['servers/42/firewall/1111111111/apply', 'POST', []]], $transport->writes,
+    'Client creates only an unlocked single rule with the panel API, then applies it.');
 $transport->writes = [];
 $send('add', ['priority' => '', 'priority_rank' => '7'] + $tcp);
 assertSameValue(900 + 7, $transport->writes[0][2]['priority'] ?? null,
@@ -154,7 +161,7 @@ assertSameValue(900 + 7, $transport->writes[0][2]['priority'] ?? null,
 $transport->writes = [];
 $send('add', ['priority' => '', 'priority_rank' => '11'] + $tcp);
 assertSameValue([], $transport->writes, 'An out of range order is rejected with the direct priority.');
-assertSameValue(true, str_contains($html, 'firewall.saved'), 'A 201 is saved, not applied.');
+assertSameValue(true, str_contains($html, 'firewall.saved'), 'A 201 is saved and auto-applied.');
 $transport->status = 200;
 $send('add', ['vf_nic' => '0123456789', 'vf_interface_id' => '22', 'ipType' => '6',
     'sourceAddress' => '2001:db8::/64', 'rate' => '10', 'per' => 'minute', 'perSource' => '1'] + $tcp, true);
@@ -166,21 +173,25 @@ for ($rid = 100; $rid < 201; ++$rid) {
 }
 $transport->status = 201;
 $send('add', $tcp);
-assertSameValue(1, count($transport->writes), 'Local rule count does not override the VF service permission.');
+assertSameValue('servers/42/firewall/1111111111/rules', $transport->writes[0][0] ?? null,
+    'Local rule count does not override the VF service permission.');
 $transport->rules = array_slice($transport->rules, 0, 2);
 $transport->status = 200;
 $send('rule_off', ['rule_id' => '8']);
-assertSameValue([['servers/42/firewall/1111111111/rules/8', 'PUT', ['enabled' => false]]],
-    $transport->writes, 'Owner may disable an unlocked rule.');
+assertSameValue([['servers/42/firewall/1111111111/rules/8', 'PUT', ['enabled' => false]],
+    ['servers/42/firewall/1111111111/apply', 'POST', []]],
+    $transport->writes, 'Owner may disable an unlocked rule and it is applied immediately.');
 $transport->status = 204;
 $send('delete', ['rule_id' => '8']);
-assertSameValue([['servers/42/firewall/1111111111/rules/8', 'DELETE', []]], $transport->writes, 'Single delete.');
+assertSameValue([['servers/42/firewall/1111111111/rules/8', 'DELETE', []],
+    ['servers/42/firewall/1111111111/apply', 'POST', []]], $transport->writes, 'Single delete, applied immediately.');
 $transport->status = 200;
 $send('disable', [], true);
 assertSameValue('servers/42/firewall/primary/disable?sync=false', $transport->writes[0][0], 'Stage role change.');
 $send('attach', ['ruleset_id' => '9'], true);
-assertSameValue([['servers/42/firewall/1111111111/rulesets', 'POST', ['rulesetId' => 9]]],
-    $transport->writes, 'Attach without replace-all.');
+assertSameValue([['servers/42/firewall/1111111111/rulesets', 'POST', ['rulesetId' => 9]],
+    ['servers/42/firewall/1111111111/apply', 'POST', []]],
+    $transport->writes, 'Attach without replace-all, then apply.');
 $transport->body = ['data' => ['firewallUser' => true]];
 assertSameValue(true, str_contains($send('revoke', [], true), 'firewall.unknown'),
     'A 200 response with the wrong flag does not confirm an owner change.');
@@ -195,6 +206,8 @@ $tools->tabAdminFirewall($plan, $customer, [], ['vf_op' => 'revoke']);
 assertSameValue([['servers/42/firewall/user', 'PUT', ['enabled' => false]]], $transport->writes,
     'The owner grant is independent of rule and interface reads.');
 $transport->nics = $originalNics;
+$transport->applyStatus = null;
+$transport->applyBody = null;
 foreach ([[200, true, 'applied'], [502, false, 'not_applied'], [504, null, 'unknown'], [409, null, 'refused']] as [$status, $ok, $notice]) {
     $transport->status = $status;
     $transport->body = ['applied' => $ok, 'errors' => ['never-print-this']];
