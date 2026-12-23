@@ -2875,7 +2875,8 @@ class VirtfusionDirectProvisioningMod extends Module
             'virtfusion_ipv6_cidr',
             'virtfusion_backup_plan_id',
             self::BUILD_STATE_FIELD,
-            'virtfusion_cpu_throttle'
+            'virtfusion_cpu_throttle',
+            self::PROVISION_CONFIG_FIELD
         ];
         $encrypted_fields = ['virtfusion_password'];
         $overrides = [];
@@ -5835,11 +5836,24 @@ class VirtfusionDirectProvisioningMod extends Module
                 }
                 return Language::_('VirtfusionDirectProvisioningMod.tabManage.provision_config_applied', true);
             }
+            $remaining = array_intersect_key($pending, array_flip($failed));
+            $state = $remaining
+                ? ['status' => 'pending', 'settings' => $remaining, 'updated_at' => date('c')]
+                : ['status' => 'completed', 'updated_at' => date('c')];
+            $this->Services->editField((int) $service->id, [
+                'key' => self::PROVISION_CONFIG_FIELD,
+                'value' => json_encode($state),
+                'encrypted' => false
+            ]);
             if ($this->Services->errors()) {
                 $this->Input->setErrors(['api' => ['response' => Language::_(
                     'VirtfusionDirectProvisioningMod.!error.provision_config.save', true
                 )]]);
                 return null;
+            }
+            $service_fields->{self::PROVISION_CONFIG_FIELD} = json_encode($state);
+            foreach ($fields as $key => $value) {
+                $service_fields->{$key} = $value;
             }
             $this->Input->setErrors(['api' => ['response' => Language::_(
                 'VirtfusionDirectProvisioningMod.!error.provision_config.failed', true
@@ -5879,6 +5893,16 @@ class VirtfusionDirectProvisioningMod extends Module
                     $err_msg = 'There was an error while updating CPU throttle.';
                 } else {
                     $updated_fields['virtfusion_cpu_throttle'] = (int) $percent;
+                    // A successful change supersedes any older pending throttle target.
+                    $pending = $this->provisioningConfigPending($service_fields);
+                    if ($pending && array_key_exists('cpuThrottle', $pending)) {
+                        unset($pending['cpuThrottle']);
+                        $updated_fields[self::PROVISION_CONFIG_FIELD] = json_encode(
+                            empty($pending)
+                                ? ['status' => 'completed', 'updated_at' => date('c')]
+                                : ['status' => 'pending', 'settings' => $pending, 'updated_at' => date('c')]
+                        );
+                    }
                 }
             }
         }

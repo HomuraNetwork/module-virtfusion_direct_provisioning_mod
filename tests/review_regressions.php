@@ -2045,6 +2045,25 @@ assertSameValue(true, str_contains((string) $applied_retry, 'provision_config_ap
 assertSameValue(25, $provision_module->Services->fields['virtfusion_cpu_throttle'] ?? null, 'A successful retry must save the applied throttle.');
 assertSameValue(null, callPrivate($provision_module, 'provisioningConfigPending', [$provision_fields]),
     'The pending provisioning state must be cleared after success.');
+$pending_for_edit = (object) [
+    'virtfusion_server_id' => '42',
+    $provision_field_key => json_encode(['status' => 'pending', 'settings' => ['cpuThrottle' => 25]])
+];
+$provision_module->serverApi->fail = false;
+$edited_throttle = callPrivate($provision_module, 'applyConfigurableServerOptions', [
+    $provision_row,
+    $pending_for_edit,
+    ['configoptions' => ['cpuThrottle' => '50']]
+]);
+assertSameValue('', $edited_throttle['errors']['err_msg'], 'A normal CPU throttle change must succeed.');
+assertSameValue(50, $edited_throttle['service_fields']['virtfusion_cpu_throttle'] ?? null,
+    'A normal CPU throttle change must save the new value.');
+$cleared_state = json_decode((string) ($edited_throttle['service_fields'][$provision_field_key] ?? ''), true);
+assertSameValue('completed', $cleared_state['status'] ?? null,
+    'A successful CPU throttle edit must supersede the older pending target.');
+$pending_for_edit->{$provision_field_key} = $edited_throttle['service_fields'][$provision_field_key];
+assertSameValue(null, callPrivate($provision_module, 'provisioningConfigPending', [$pending_for_edit]),
+    'Retry must not restore an older throttle value after a newer edit succeeded.');
 assertSameValue(false, str_contains($module_source, 'setBackupPlan('), 'The deprecated legacy backup plan endpoint must not be called.');
 assertSameValue(false, str_contains($server_api_source, 'function setBackupPlan'), 'Remove the deprecated backup plan API wrapper.');
 $provision_notice_template = file_get_contents(__DIR__ . '/../views/default/provision_config_notice.pdt');

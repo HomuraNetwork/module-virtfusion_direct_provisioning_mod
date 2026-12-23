@@ -105,7 +105,7 @@ Create Server API options:
 
 Legacy option names from the official module are resolved in memory: `additional_num_ips` → `additionalIpv4`, `additional_bandwidth` → `additionalTraffic`, `dynamic_hypervisor_group_id` → `hypervisorId`.
 
-The legacy `backupPlanId` option is ignored and hidden on service forms. VirtFusion 8.0.0 deprecated the legacy backup-plan endpoint (`PUT /servers/{serverId}/backups/plan/{planId}`) in favour of Backup Manager; configure backups in VirtFusion Backup Manager instead.
+The legacy `backupPlanId` option is ignored and hidden on service forms. VirtFusion 8.0.0 deprecated the legacy backup-plan endpoint (`PUT /servers/{serverId}/backups/plan/{planId}`) in favour of Backup Manager; configure backups in VirtFusion Backup Manager instead. Existing Blesta packages may still have a paid `backupPlanId` Configurable Option: review and disable or remove that option so customers are not billed for a backup plan the module no longer provisions.
 
 Create-only options are `networkSpeed`, `networkSpeedInbound`, `networkSpeedOutbound`, `storageProfile`, `networkProfile`, `firewallRulesets`, `hypervisorAssetGroups` and the `additionalStorage*` placement, profile and capacity options. They are hidden during service edits.
 
