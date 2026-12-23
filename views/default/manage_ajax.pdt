@@ -206,10 +206,10 @@
         var ipv6Empty = current.querySelector('[data-vf-network-empty="ipv6"]');
         var ipv6Available = !!(state.network && state.network.ipv6Available);
         var ipv6Enabled = !!(state.network && state.network.ipv6Enabled);
-        var showIpv6Action = ipv6Available && !ipv6Enabled;
         current.querySelectorAll('[data-vf-ipv6-option]').forEach(function (option) {
             var toggle = option.querySelector('[data-vf-ipv6-toggle]');
             var choice = option.querySelector('[data-vf-ipv6-choice]');
+            var help = option.querySelector('[data-vf-ipv6-help]');
             option.hidden = !ipv6Available;
             if (toggle) {
                 // Keep an explicit user choice across polling while the remote state is unchanged.
@@ -222,20 +222,44 @@
             if (choice) {
                 choice.disabled = !ipv6Available;
             }
+            if (help) {
+                var helpText = help.getAttribute(ipv6Enabled ? 'data-vf-help-disable' : 'data-vf-help-enable');
+                if (helpText !== null) {
+                    help.textContent = helpText;
+                }
+            }
         });
         current.querySelectorAll('[data-vf-ipv6-unavailable]').forEach(function (element) {
             element.hidden = ipv6Available;
         });
         if (ipv6Action) {
-            ipv6Action.hidden = !showIpv6Action;
+            ipv6Action.hidden = !ipv6Available;
             ipv6Action.disabled = !!state.tasksLocked
                 || ipv6Action.getAttribute('data-vf-template-available') !== 'true';
+            var ipv6Mode = ipv6Enabled ? 'disable' : 'enable';
+            ipv6Action.setAttribute('data-vf-ipv6-choice-action', ipv6Mode);
+            var ipv6Label = ipv6Action.querySelector('[data-vf-ipv6-action-label]');
+            if (ipv6Label) {
+                var labelText = ipv6Action.getAttribute(ipv6Mode === 'disable' ? 'data-vf-label-disable' : 'data-vf-label-enable');
+                if (labelText !== null) {
+                    ipv6Label.textContent = labelText;
+                }
+            }
+            ipv6Action.classList.toggle('btn-outline-danger', ipv6Enabled);
+            ipv6Action.classList.toggle('btn-outline-primary', !ipv6Enabled);
         }
         if (ipv6Note) {
-            ipv6Note.hidden = !showIpv6Action;
+            ipv6Note.hidden = !(ipv6Available && !ipv6Enabled);
         }
-        if (ipv6Empty && showIpv6Action) {
-            ipv6Empty.hidden = true;
+        if (ipv6Empty) {
+            var ipv6EmptyKey = !ipv6Available ? 'data-vf-empty-unavailable' : 'data-vf-empty-available';
+            var emptyText = ipv6Empty.getAttribute(ipv6EmptyKey);
+            if (emptyText !== null) {
+                ipv6Empty.textContent = emptyText;
+            }
+            if (ipv6Available && !ipv6Enabled) {
+                ipv6Empty.hidden = true;
+            }
         }
 
         var taskStatus = current.querySelector('[data-vf-task-status]');

@@ -15,7 +15,8 @@ trait VirtfusionModNetwork
     {
         $result = (object) [
             'ipv4' => [], 'ipv4_ids' => [], 'primary_candidates' => [], 'main_ipv4' => '', 'ipv6_blocks' => [],
-            'ipv6_available_blocks' => [], 'ipv6_manageable' => false
+            'ipv6_available_blocks' => [], 'ipv6_manageable' => false, 'ipv6_assigned' => false,
+            'ipv6_host_available' => false, 'ipv6_available' => false
         ];
         $interfaces = array_merge(
             $this->orderedNetworkItems((array) ($network->interfaces ?? [])),
@@ -63,6 +64,55 @@ trait VirtfusionModNetwork
             $result->{$key} = array_values(array_unique($result->{$key}));
         }
         return $result;
+    }
+
+    private function hostHasIpv6($server_api, $server_data)
+    {
+        $hypervisor_id = $server_data->hypervisorId ?? ($server_data->hypervisor->id ?? null);
+        if (!filter_var($hypervisor_id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+            || !method_exists($server_api, 'getHypervisorIpBlocks')) {
+            return false;
+        }
+        try {
+            $request = $server_api->getHypervisorIpBlocks((int) $hypervisor_id);
+        } catch (\Throwable $e) {
+            return false;
+        }
+        if (!$this->apiRequestSucceeded($request, [200])) {
+            return false;
+        }
+        $blocks = json_decode((string) ($request['response'] ?? ''))->data ?? null;
+        if (!is_array($blocks)) {
+            return false;
+        }
+
+        $primary_network = null;
+        $interfaces = $this->orderedNetworkItems((array) ($server_data->network->interfaces ?? []));
+        $primary = $interfaces[0] ?? null;
+        $network_ref = $primary->hypervisorNetwork ?? ($primary->hypervisorConnectivity->id ?? null);
+        if (is_object($network_ref)) {
+            $network_ref = $network_ref->id ?? null;
+        }
+        if (is_numeric($network_ref)) {
+            $primary_network = (int) $network_ref;
+        }
+
+        foreach ($blocks as $block) {
+            if (!is_object($block) || (int) ($block->type ?? 0) !== 6
+                || (property_exists($block, 'enabled') && !$this->boolValue($block->enabled))) {
+                continue;
+            }
+            $network = $block->network ?? null;
+            $network_id = is_object($network) ? ($network->id ?? null)
+                : (is_array($network) ? ($network['id'] ?? null) : $network);
+            $network_primary = is_object($network) ? !empty($network->primary)
+                : (is_array($network) ? !empty($network['primary']) : false);
+            if ($primary_network === null || $network_id === null
+                || (int) $network_id === $primary_network || $network_primary) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Only primary-interface addresses participate in the Blesta quantity option.

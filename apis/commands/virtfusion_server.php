@@ -239,6 +239,11 @@ class VirtfusionServer
         return $this->api->submit('servers/' . (int) $serverId . '/interfaces', 'GET');
     }
 
+    public function getHypervisorIpBlocks($hypervisorId)
+    {
+        return $this->api->submit('compute/hypervisors/' . (int) $hypervisorId . '/ipblocks', 'GET');
+    }
+
     public function attachIpv4($serverId, $quantity)
     {
         return $this->api->submit('servers/' . (int) $serverId . '/interfaces/primary/ipv4', 'POST',

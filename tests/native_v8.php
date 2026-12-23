@@ -321,6 +321,29 @@ assertSameValue('', callPrivate($native, 'removeIPAddress', [$plan, $existing, [
 $partialPrimary = callPrivate($native, 'serverNetwork', [json_decode('{"interfaces":[{"enabled":true,"ipv4":[{"address":"192.0.2.1","id":1,"order":1,"enabled":false},{"address":"192.0.2.2","id":2,"order":2,"enabled":true},{"address":"192.0.2.3","id":3,"order":3,"enabled":true}]}]}')]);
 assertSameValue('192.0.2.2', $partialPrimary->main_ipv4, 'Skip disabled addresses when choosing the primary IPv4.');
 assertSameValue(['192.0.2.3'], $partialPrimary->primary_candidates, 'Keep the remaining enabled addresses selectable.');
+$hostV6 = new class {
+    public function getHypervisorIpBlocks($id)
+    {
+        return ['info' => ['http_code' => 200], 'response' => json_encode(['data' => [[
+            'id' => 1, 'type' => 6, 'enabled' => true, 'network' => ['id' => 6, 'primary' => true]
+        ]]])];
+    }
+};
+$hostV4 = new class {
+    public function getHypervisorIpBlocks($id)
+    {
+        return ['info' => ['http_code' => 200], 'response' => json_encode(['data' => [[
+            'id' => 2, 'type' => 4, 'enabled' => true, 'network' => ['id' => 6, 'primary' => true]
+        ]]])];
+    }
+};
+$hostServer = json_decode('{"hypervisorId":6,"network":{"interfaces":[{"hypervisorNetwork":6}]}}');
+assertSameValue(true, callPrivate($native, 'hostHasIpv6', [$hostV6, $hostServer]),
+    'A host with an IPv6 block on the server network can offer IPv6 enable.');
+assertSameValue(false, callPrivate($native, 'hostHasIpv6', [$hostV4, $hostServer]),
+    'A host without IPv6 blocks reports IPv6 unavailable.');
+assertSameValue(['compute/hypervisors/6/ipblocks', 'GET', []],
+    $commands->getHypervisorIpBlocks(6), 'Read hypervisor IPv6 capability through the documented endpoint.');
 $snapshotNetwork = callPrivate($native, 'serverNetwork', [json_decode(json_encode([
     'interfaces' => [['enabled' => true] + $initial[0]]
 ]))]);

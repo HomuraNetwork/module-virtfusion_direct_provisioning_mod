@@ -61,7 +61,13 @@ $vf_ipv6_available = !empty($server_info->ipv6_available);
                 </span>
                 <span class="vf-ipv6-copy">
                     <span class="d-block fw-semibold"><?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_title'); ?></span>
-                    <span data-vf-ipv6-help class="small text-muted"><?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_build_help'); ?></span>
+                    <span data-vf-ipv6-help class="small text-muted"
+                        data-vf-help-enable="<?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_build_help'); ?>"
+                        data-vf-help-disable="<?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_disable_help'); ?>"><?php
+                        $this->_($vf_ipv6_enabled
+                            ? 'VirtfusionDirectProvisioningMod.tabManage.ipv6_disable_help'
+                            : 'VirtfusionDirectProvisioningMod.tabManage.ipv6_build_help');
+                    ?></span>
                 </span>
             </label>
             </div>

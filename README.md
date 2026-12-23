@@ -128,7 +128,7 @@ Use `additionalIpv4` for a normally priced Extra IP quantity. Use `ipv4` only wh
 
 Blesta stores the server ID after creation. Installation is asynchronous. The Manage page checks the scoped VF queue for a new build job and can use a changed remote build timestamp when job data is unavailable. A local build field records history.
 
-The server's network allocation controls the IPv6 installation choice. Servers without an assigned IPv6 subnet show IPv6 as not available. Servers with an allocated IPv6 subnet show an enable option for installation or reinstallation, defaulting to the current state. The checkbox can request enabling or disabling IPv6 for the build. Legacy templates that omit the choice preserve enabled IPv6. Updating the module does not attach, release or enable subnets.
+IPv6 build choices follow both the host capability and the server's current state. A host without IPv6 blocks shows IPv6 as not available. A host with IPv6 blocks where the server is not enabled shows an enable option. A server that already has IPv6 enabled can only be disabled by unchecking the option before reinstallation. Legacy templates that omit the choice preserve enabled IPv6. Updating the module does not attach, release or enable subnets outside the build request.
 
 VNC is not a Configurable Option. It is enabled only when the client or administrator opens the console from the service Manage page. The noVNC popup supports reconnect, full screen, fit-to-window, view-only mode, remote display resizing, Ctrl+Alt+Del, and clipboard exchange. Closing the popup requests VNC deactivation. If it fails, use the retry button or check VirtFusion directly.
 

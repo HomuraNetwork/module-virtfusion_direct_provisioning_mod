@@ -376,10 +376,15 @@ foreach (($server_info->os_templates ?? []) as $vf_template_group) {
         }
     }
 
-    function showInstaller(enableIpv6) {
-        if (enableIpv6 && ipv6Toggle && !ipv6Toggle.disabled) {
-            ipv6Toggle.checked = true;
-            markDirty();
+    function showInstaller(enableIpv6, setIpv6Choice) {
+        if (ipv6Toggle && !ipv6Toggle.disabled) {
+            if (setIpv6Choice === true) {
+                ipv6Toggle.checked = Boolean(enableIpv6);
+                markDirty();
+            } else if (enableIpv6) {
+                ipv6Toggle.checked = true;
+                markDirty();
+            }
         }
         if (window.bootstrap && window.bootstrap.Modal
             && typeof window.bootstrap.Modal.getOrCreateInstance === 'function') {

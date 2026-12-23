@@ -97,19 +97,32 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                             <li class="mb-2"><code class="text-break"><?php echo $this->Html->safe($vf_address); ?></code></li>
                         <?php } ?>
                     </ul>
-                    <span class="text-muted" data-vf-network-empty="ipv6" <?php echo empty($vf_ipv6_display) ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_not_available'); ?></span>
+                    <span class="text-muted" data-vf-network-empty="ipv6"
+                        data-vf-empty-available="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_not_assigned'); ?>"
+                        data-vf-empty-unavailable="<?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_not_available'); ?>"
+                        <?php echo empty($vf_ipv6_display) ? '' : 'hidden'; ?>><?php
+                        $this->_($vf_ipv6_available
+                            ? 'VirtfusionDirectProvisioningMod.ipAddresses.ipv6_not_assigned'
+                            : 'VirtfusionDirectProvisioningMod.tabManage.ipv6_not_available');
+                    ?></span>
                     <div class="small text-muted mb-2" data-vf-ipv6-available-note <?php echo $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_available'); ?></div>
+                    <?php if ($vf_ipv6_available) { ?>
                     <button
                         type="button"
-                        class="btn btn-sm btn-outline-primary"
+                        class="btn btn-sm <?php echo $vf_ipv6_enabled ? 'btn-outline-danger' : 'btn-outline-primary'; ?>"
                         data-vf-ipv6-choice-open="<?php echo $vf_os_prefix; ?>"
+                        data-vf-ipv6-choice-action="<?php echo $vf_ipv6_enabled ? 'disable' : 'enable'; ?>"
+                        data-vf-label-enable="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6'); ?>"
+                        data-vf-label-disable="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.disable_ipv6'); ?>"
                         data-vf-template-available="<?php echo empty($server_info->os_templates) ? 'false' : 'true'; ?>"
-                        <?php echo $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>
                         <?php echo !empty($tasks_locked) || empty($server_info->os_templates) ? 'disabled' : ''; ?>
                     >
                         <i class="fas fa-network-wired" aria-hidden="true"></i>
-                        <?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6'); ?>
+                        <span data-vf-ipv6-action-label><?php $this->_($vf_ipv6_enabled
+                            ? 'VirtfusionDirectProvisioningMod.ipAddresses.disable_ipv6'
+                            : 'VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6'); ?></span>
                     </button>
+                    <?php } ?>
             </div>
         </div>
         <div class="row g-3 mt-1 pt-3 border-top">
@@ -223,7 +236,11 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
         }
     }
 
-    button.addEventListener('click', showChoice);
+    var ipv6Action = 'enable';
+    button.addEventListener('click', function () {
+        ipv6Action = button.getAttribute('data-vf-ipv6-choice-action') === 'disable' ? 'disable' : 'enable';
+        showChoice();
+    });
     modal.querySelectorAll('[data-vf-ipv6-choice-close]').forEach(function (closeButton) {
         closeButton.addEventListener('click', function () {
             hideChoice();
@@ -234,7 +251,7 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
             var installer = window.virtfusionOsInstallers
                 && window.virtfusionOsInstallers[<?php echo json_encode($vf_os_prefix); ?>];
             if (installer && typeof installer.open === 'function') {
-                installer.open(true);
+                installer.open(ipv6Action === 'enable', true);
             }
         });
     });

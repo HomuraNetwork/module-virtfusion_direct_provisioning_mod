@@ -3865,11 +3865,20 @@ class VirtfusionDirectProvisioningMod extends Module
             ? $this->getUserSshKeys($server_api, $server_info->owner_id)
             : [];
         $network = $this->serverNetwork($data->data->network ?? null);
+        $network->ipv6_assigned = !empty($network->ipv6_available_blocks);
+        if (!$network->ipv6_assigned) {
+            $network->ipv6_host_available = $this->hostHasIpv6($server_api, $data->data);
+        } else {
+            $network->ipv6_host_available = true;
+        }
+        $network->ipv6_available = $network->ipv6_host_available;
         $server_info->network_addresses = $network;
         $server_info->firewall_summary = $this->firewallSummary($data->data);
-        $server_info->ipv6_available = !empty($network->ipv6_available_blocks);
+        $server_info->ipv6_available = $network->ipv6_available;
         $server_info->ipv6_enabled = !empty($network->ipv6_blocks);
         $server_info->ipv6_manageable = $network->ipv6_manageable;
+        $server_info->ipv6_host_available = $network->ipv6_host_available;
+        $server_info->ipv6_assigned = $network->ipv6_assigned;
 
         if (!$server_info->built) {
             return $server_info;
@@ -4365,6 +4374,8 @@ class VirtfusionDirectProvisioningMod extends Module
                 'ipv6Available' => !empty($server_info->ipv6_available),
                 'ipv6Enabled' => !empty($server_info->ipv6_enabled),
                 'ipv6Manageable' => !empty($server_info->ipv6_manageable),
+                'ipv6Assigned' => !empty($server_info->ipv6_assigned),
+                'ipv6HostAvailable' => !empty($server_info->ipv6_host_available),
                 'in' => (string) ($server_info->network_in ?? $empty),
                 'out' => (string) ($server_info->network_out ?? $empty)
             ]
@@ -4771,8 +4782,10 @@ class VirtfusionDirectProvisioningMod extends Module
                 $build_params['email'] = $password_login;
                 $ipv6_requested = isset($post['ipv6']) && $this->boolValue($post['ipv6']);
                 $network = $this->serverNetwork($state_data->data->network ?? null);
+                $ipv6_available = !empty($network->ipv6_available_blocks)
+                    || $this->hostHasIpv6($server_api, $state_data->data);
                 // Old templates omit the field for an already enabled subnet. Keep their default.
-                if (!empty($network->ipv6_available_blocks)) {
+                if ($ipv6_available) {
                     if (array_key_exists('ipv6', $post) || ($post['ipv6_choice'] ?? null) === '1') {
                         $build_params['ipv6'] = $ipv6_requested;
                     } elseif (!empty($network->ipv6_blocks)) {
@@ -4789,7 +4802,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 if ((int) ($request['info']['http_code'] ?? 0) === 422) {
                     $build_log .= '; server=' . (int) $server_id
                         . '; ipv6_requested=' . (!empty($build_params['ipv6']) ? 'true' : 'false')
-                        . '; ipv6_available=' . (!empty($network->ipv6_available_blocks) ? 'true' : 'false');
+                        . '; ipv6_available=' . ($ipv6_available ? 'true' : 'false');
                 }
                 $this->log(
                     $module_row->meta->hostname . '| ' . $action . ' server',
@@ -4801,7 +4814,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 if (!$success) {
                     $ipv6_unavailable = (int) ($request['info']['http_code'] ?? 0) === 422
                         && !empty($build_params['ipv6'])
-                        && !empty($network->ipv6_available_blocks)
+                        && $ipv6_available
                         && $this->apiResponseReferencesField($request, 'ipv6');
                     $this->Input->setErrors([
                         'api' => [

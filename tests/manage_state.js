@@ -73,7 +73,8 @@ const ipv6Refresh = vm.runInNewContext('(function (current, state) {' + source.s
 ) + '})');
 const toggle = {checked: false, defaultChecked: true, disabled: false};
 const marker = {};
-const option = {querySelector: key => key.includes('toggle') ? toggle : marker};
+const help = {textContent: '', getAttribute: key => key === 'data-vf-help-disable' ? 'disable-helper' : 'enable-helper'};
+const option = {querySelector: key => key.includes('toggle') ? toggle : (key.includes('help') ? help : marker)};
 const unavailable = {hidden: false};
 const poll = (ipv6Enabled, ipv6Available) => ipv6Refresh({
     querySelectorAll: selector => selector.includes('unavailable') ? [unavailable] : [option]

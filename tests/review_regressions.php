@@ -758,6 +758,32 @@ assertSameValue(null, $unlimited_state['traffic']['percent'], 'An unlimited serv
 assertSameValue('500 GiB', $unlimited_state['traffic']['blocks'], 'The server snapshot supplies the unit if the traffic response omits it.');
 assertSameValue(false, $unlimited_state['network']['ipv6Manageable'], 'A disabled NIC offers no enable action.');
 assertSameValue(true, $unlimited_state['network']['ipv6Available'], 'A disabled NIC retains its allocated subnet.');
+$host_only_api = new class extends FakeLiveServerApi {
+    public function get($server_id, $detailed = false)
+    {
+        $request = parent::get($server_id, $detailed);
+        $data = json_decode($request['response']);
+        $data->data->hypervisorId = 6;
+        $data->data->network->interfaces[0]->hypervisorNetwork = 6;
+        $data->data->network->interfaces[0]->ipv6 = [];
+        $request['response'] = json_encode($data);
+        return $request;
+    }
+    public function getHypervisorIpBlocks($id)
+    {
+        return ['info' => ['http_code' => 200], 'response' => json_encode(['data' => [[
+            'id' => 1, 'type' => 6, 'enabled' => true, 'network' => ['id' => 6, 'primary' => true]
+        ]]])];
+    }
+};
+$saved_live_api = $live_module->serverApi;
+$live_module->serverApi = $host_only_api;
+$host_only_info = callPrivate($live_module, 'getRemoteServerInfo', [(object) [], 42]);
+assertSameValue(true, $host_only_info->ipv6_available, 'Host IPv6 capability offers enable before a subnet is assigned.');
+assertSameValue(false, $host_only_info->ipv6_enabled, 'A server without an assigned IPv6 subnet is not enabled.');
+assertSameValue(false, $host_only_info->ipv6_assigned, 'Keep host capability distinct from an assigned subnet.');
+$live_module->serverApi = $saved_live_api;
+
 $live_module->serverApi = new FakeLiveServerApi();
 
 assertSameValue('Ubuntu', $live_info->os_templates[0]->name, 'OS templates must retain their VirtFusion group.');
