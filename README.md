@@ -189,7 +189,7 @@ VF 8 acknowledges a grant with an empty HTTP 201. The module saves completion wi
 
 ## VF 8 firewall and server tasks
 
-Staff can manage per-interface firewall state, grant or revoke server owner access, add individual IPv4 or IPv6 rules, enable, disable or remove them, attach a ruleset by ID and apply pending changes. Changes are staged. Check pending rules and console access before applying. The native nft engine also supports counters, connection rate limits and ICMP types. The **Server tasks** tab shows recent queue items and deferred actions without task payloads or output.
+Staff can manage per-interface firewall state, grant or revoke server owner access, add individual IPv4 or IPv6 rules, enable, disable or remove them, attach a ruleset by ID and apply pending changes. Staff-created rules are locked provider rules and run before user rules. Client user rules are restricted to priority 900-1000, while managed rules use 500-1000. Changes are staged. Check pending rules and console access before applying. The native nft engine also supports counters, connection rate limits and ICMP types. The **Server tasks** tab shows recent queue items and deferred actions without task payloads or output.
 
 Client firewall management uses the existing **Global API token** on the Blesta server. No owner token or separate login is required. The service tab and each action require the live server's `firewallUser` boolean to be true. Missing or unreadable permission data denies client access. Existing module row limits are ignored. Review server owner grants before upgrading, especially if an earlier version hid the client tab.
 

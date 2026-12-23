@@ -14,6 +14,8 @@ $nic = $nic ?? null;
 .vf-firewall-table th { white-space: nowrap; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.02em; color: #6c757d; }
 .vf-firewall-table td { vertical-align: middle; }
 .vf-firewall-rule-note { max-width: 18rem; }
+.vf-rule-item:last-child { border-bottom: 0 !important; }
+.vf-rule-item code { white-space: normal; }
 .vf-firewall details > summary { cursor: pointer; }
 .vf-firewall details[open] > summary { border-bottom: 1px solid #dee2e6; }
 </style>
@@ -136,84 +138,60 @@ $nic = $nic ?? null;
         $renderRules = function (array $ruleList, $emptyKey) use ($t, $esc, $button, $state, $native, $admin, $counters) {
             ob_start();
             ?>
-            <div class="table-responsive">
-                <table class="table vf-firewall-table align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <?php foreach (['priority', 'match', 'source', 'destination', 'rule_action', 'status'] as $key) { ?>
-                                <th class="ps-3"><?php echo $t($key); ?></th>
-                            <?php } ?>
-                            <?php if ($counters !== null) { ?><th><?php echo $t('matched'); ?></th><?php } ?>
-                            <th class="pe-3"><?php echo $t('actions'); ?></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php if (!$ruleList) { ?>
-                            <tr>
-                                <td colspan="<?php echo 7 + ($counters !== null ? 1 : 0); ?>" class="text-muted text-center py-4">
-                                    <?php echo $t($emptyKey); ?>
-                                </td>
-                            </tr>
-                        <?php } ?>
-                        <?php foreach ($ruleList as $rule) {
-                            $managed = ($rule->locked ?? null) !== false || isset($rule->rulesetId);
-                            $rid = (int) $rule->id;
-                            $ruleEnabled = $rule->enabled ?? null;
-                        ?>
-                            <tr>
-                                <td class="ps-3">
-                                    <span class="fw-semibold"><?php echo $esc($rule->priority ?? '—'); ?></span>
-                                    <div class="small text-muted">#<?php echo $rid; ?></div>
-                                </td>
-                                <td>
-                                    <span class="badge bg-light text-dark border">
-                                        <?php echo $esc(strtoupper($rule->protocol ?? '') . ' · IPv' . ($rule->ipType ?? '')); ?>
+            <div class="vf-rule-list">
+                <?php if (!$ruleList) { ?>
+                    <div class="text-muted text-center py-4"><?php echo $t($emptyKey); ?></div>
+                <?php } ?>
+                <?php foreach ($ruleList as $rule) {
+                    $managed = ($rule->locked ?? null) !== false || isset($rule->rulesetId);
+                    $rid = (int) $rule->id;
+                    $ruleEnabled = $rule->enabled ?? null;
+                    $action = strtolower((string) ($rule->action ?? ''));
+                    $sourceAddress = $rule->sourceAddress ?? '*';
+                    $destinationAddress = $rule->destinationAddress ?? '*';
+                    $sourcePort = $rule->sourcePort ?? null;
+                    $destinationPort = $rule->destinationPort ?? null;
+                ?>
+                    <div class="vf-rule-item p-3 border-bottom">
+                        <div class="d-flex flex-wrap justify-content-between gap-3">
+                            <div class="flex-grow-1 min-w-0">
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <span class="badge <?php echo $action === 'allow' ? 'bg-success' : ($action === 'deny' ? 'bg-danger' : 'bg-warning text-dark'); ?>">
+                                        <?php echo $esc(strtoupper($action)); ?>
                                     </span>
-                                    <div class="small text-muted mt-1"><?php echo $esc($rule->direction ?? ''); ?></div>
-                                    <?php if (isset($rule->icmp->type)) { ?>
-                                        <div class="small text-muted">ICMP <?php echo (int) $rule->icmp->type . '/' . $esc($rule->icmp->code ?? '*'); ?></div>
+                                    <strong><?php echo $esc(strtoupper((string) ($rule->protocol ?? ''))); ?></strong>
+                                    <span class="badge bg-light text-dark border">IPv<?php echo $esc($rule->ipType ?? ''); ?></span>
+                                    <span class="badge bg-light text-dark border"><?php echo $esc(strtoupper((string) ($rule->direction ?? ''))); ?></span>
+                                    <span class="small text-muted"><?php echo $managed ? $t('managed') : $t('user_rule'); ?></span>
+                                    <?php if (!$managed && isset($rule->priority)) { ?>
+                                        <span class="small text-muted">· <?php echo $t('priority') . ' ' . (int) $rule->priority; ?></span>
                                     <?php } ?>
-                                    <?php if (!empty($rule->note)) { ?>
-                                        <div class="small text-muted vf-firewall-rule-note text-break"><?php echo $esc($rule->note); ?></div>
-                                    <?php } ?>
-                                </td>
-                                <?php foreach (['source', 'destination'] as $side) { ?>
-                                    <td class="text-break">
-                                        <?php echo $esc($rule->{$side . 'Address'} ?? '*'); ?>
-                                        <?php if (isset($rule->{$side . 'Port'})) { ?>
-                                            <div class="small text-muted"><?php echo $t('port') . ' ' . $esc($rule->{$side . 'Port'}); ?></div>
-                                        <?php } ?>
-                                    </td>
+                                </div>
+                                <div class="small text-muted mt-2">
+                                    <span><?php echo $t('source'); ?>:</span>
+                                    <code><?php echo $esc($sourceAddress); ?></code><?php if ($sourcePort !== null && $sourcePort !== '') { ?><span> : <?php echo $esc($sourcePort); ?></span><?php } ?>
+                                    <span class="mx-2">→</span>
+                                    <span><?php echo $t('destination'); ?>:</span>
+                                    <code><?php echo $esc($destinationAddress); ?></code><?php if ($destinationPort !== null && $destinationPort !== '') { ?><span> : <?php echo $esc($destinationPort); ?></span><?php } ?>
+                                </div>
+                                <?php if (isset($rule->icmp->type)) { ?>
+                                    <div class="small text-muted mt-1">
+                                        ICMP <?php echo (int) $rule->icmp->type . '/' . $esc($rule->icmp->code ?? '*'); ?>
+                                    </div>
                                 <?php } ?>
-                                <td>
-                                    <span class="badge <?php echo ($rule->action ?? '') === 'allow' ? 'bg-success' : (($rule->action ?? '') === 'deny' ? 'bg-danger' : 'bg-warning text-dark'); ?>">
-                                        <?php echo $esc($rule->action ?? ''); ?>
-                                    </span>
-                                    <?php if (isset($rule->rateLimit->rate)) { ?>
-                                        <div class="small text-muted mt-1">
-                                            <?php echo (int) $rule->rateLimit->rate . '/' . $esc($rule->rateLimit->per ?? ''); ?>
-                                            <?php if (!empty($rule->rateLimit->perSource)) { echo ' ' . $t('per_source'); } ?>
-                                            <?php if (isset($rule->rateLimit->burst)) { echo ' · ' . $t('burst') . ' ' . (int) $rule->rateLimit->burst; } ?>
-                                        </div>
-                                    <?php } ?>
-                                </td>
-                                <td>
+                                <?php if (isset($rule->rateLimit->rate)) { ?>
+                                    <div class="small text-muted mt-1">
+                                        <?php echo $t('rate') . ': ' . (int) $rule->rateLimit->rate . '/' . $esc($rule->rateLimit->per ?? ''); ?>
+                                        <?php if (!empty($rule->rateLimit->perSource)) { echo ' · ' . $t('per_source'); } ?>
+                                        <?php if (isset($rule->rateLimit->burst)) { echo ' · ' . $t('burst') . ' ' . (int) $rule->rateLimit->burst; } ?>
+                                    </div>
+                                <?php } ?>
+                            </div>
+                            <div class="text-end">
+                                <div class="d-flex flex-wrap justify-content-end align-items-center gap-2">
                                     <span class="badge <?php echo $ruleEnabled === true ? 'bg-success' : ($ruleEnabled === false ? 'bg-secondary' : 'bg-warning text-dark'); ?>">
                                         <?php echo $state($ruleEnabled); ?>
                                     </span>
-                                    <?php if ($managed) { ?>
-                                        <div class="small text-muted mt-1"><?php echo $t('managed'); ?></div>
-                                    <?php } ?>
-                                    <?php if (!$native && ($rule->engine ?? '') === 'native') { ?>
-                                        <div class="small text-warning mt-1"><?php echo $t('native_only'); ?></div>
-                                    <?php } ?>
-                                </td>
-                                <?php if ($counters !== null) {
-                                    $hit = $counters[$rid]->matched ?? null;
-                                ?>
-                                    <td><?php echo $hit ? (int) $hit->packets . ' / ' . (int) $hit->bytes : '—'; ?></td>
-                                <?php } ?>
-                                <td class="pe-3">
                                     <div class="vf-firewall-actions">
                                         <?php if ($admin || !$managed) {
                                             if (is_bool($ruleEnabled)) {
@@ -222,11 +200,22 @@ $nic = $nic ?? null;
                                             $button('delete', $rid, true, 'danger');
                                         } ?>
                                     </div>
-                                </td>
-                            </tr>
-                        <?php } ?>
-                    </tbody>
-                </table>
+                                </div>
+                                <?php if ($counters !== null) {
+                                    $hit = $counters[$rid]->matched ?? null;
+                                ?>
+                                    <div class="small text-muted mt-2">
+                                        <?php echo $t('matched'); ?>:
+                                        <?php echo $hit ? (int) $hit->packets . ' / ' . (int) $hit->bytes : '—'; ?>
+                                    </div>
+                                <?php } ?>
+                                <?php if (!$native && ($rule->engine ?? '') === 'native') { ?>
+                                    <div class="small text-warning mt-1"><?php echo $t('native_only'); ?></div>
+                                <?php } ?>
+                            </div>
+                        </div>
+                    </div>
+                <?php } ?>
             </div>
             <?php
             return ob_get_clean();
@@ -236,10 +225,10 @@ $nic = $nic ?? null;
         <div class="card vf-firewall-card mb-3">
             <div class="card-header">
                 <div>
-                    <strong><?php echo $t('rules'); ?></strong>
+                    <strong><?php echo $t('user_rules'); ?></strong>
                     <div class="small text-muted"><?php echo $t('rules_help'); ?></div>
                 </div>
-                <span class="badge bg-light text-dark border"><?php echo count($rules); ?></span>
+                <span class="badge bg-light text-dark border"><?php echo count($standardRules); ?></span>
             </div>
             <div class="card-body p-0">
                 <?php echo $renderRules($standardRules, 'empty_custom'); ?>
@@ -263,6 +252,10 @@ $nic = $nic ?? null;
                 <strong><?php echo $t('add'); ?></strong>
             </div>
             <div class="card-body">
+                <?php
+                $priority_min = $admin ? 500 : 900;
+                $priority_value = $draft['priority'] ?? $priority_min;
+                ?>
                 <?php $start('add'); ?>
                 <div class="row g-3">
                     <?php
@@ -296,19 +289,12 @@ $nic = $nic ?? null;
                     <?php } ?>
                     <div class="col-sm-6 col-lg-3">
                         <label class="form-label small text-muted"><?php echo $t('priority'); ?></label>
-                        <input class="form-control" name="priority" type="number" min="500" max="1000" required value="<?php echo $esc($draft['priority'] ?? '500'); ?>">
-                    </div>
-                    <div class="col-sm-6 col-lg-6">
-                        <label class="form-label small text-muted"><?php echo $t('note'); ?></label>
-                        <input class="form-control" name="note" maxlength="255" value="<?php echo $esc($draft['note'] ?? ''); ?>">
+                        <input class="form-control" name="priority" type="number" min="<?php echo $priority_min; ?>" max="1000" required value="<?php echo $esc($priority_value); ?>">
+                        <div class="form-text"><?php echo $t($admin ? 'priority_help_admin' : 'priority_help_user'); ?></div>
                     </div>
                     <?php if ($admin) { ?>
-                        <div class="col-sm-6 col-lg-3">
-                            <label class="form-label small text-muted"><?php echo $t('locked'); ?></label>
-                            <select class="form-control form-select" name="locked">
-                                <option value="1"><?php echo $t('on'); ?></option>
-                                <option value="0" <?php echo ($draft['locked'] ?? '') === '0' ? 'selected' : ''; ?>><?php echo $t('off'); ?></option>
-                            </select>
+                        <div class="col-12">
+                            <div class="small text-muted"><?php echo $t('admin_locked_help'); ?></div>
                         </div>
                     <?php } ?>
                 </div>
@@ -340,7 +326,7 @@ $nic = $nic ?? null;
                         </div>
                     </details>
                 <?php } ?>
-                <p class="small text-muted mt-3 mb-2"><?php echo $t('rule_help'); ?></p>
+                <p class="small text-muted mt-3 mb-2"><?php echo $t('rule_help') . ' ' . $t('unmatched_allowed'); ?></p>
                 <button type="submit" class="btn btn-primary"><?php echo $t('add'); ?></button>
                 <?php $this->Form->end(); ?>
             </div>

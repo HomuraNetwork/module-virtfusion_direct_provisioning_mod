@@ -316,17 +316,18 @@ trait VirtfusionModServerTools
         $direction = $post['direction'] ?? '';
         $priority = filter_var($post['priority'] ?? '', FILTER_VALIDATE_INT);
         $version = $post['ipType'] ?? '';
+        $min_priority = $admin ? 500 : 900;
         if (!in_array($protocol, ['tcp', 'udp', 'sctp', 'icmp', 'all', 'gre', 'esp', 'ah', 'ipip', 'l2tp'], true)
             || (!$native && in_array($protocol, ['gre', 'esp', 'ah', 'ipip', 'l2tp'], true))
             || !in_array($direction, ['in', 'out', 'both'], true)
             || !in_array($action, ['allow', 'deny', 'reject'], true)
             || ($action === 'reject' && (!$native || $direction !== 'out'))
-            || !in_array($version, ['4', '6'], true) || $priority < 500 || $priority > 1000) {
+            || !in_array($version, ['4', '6'], true) || $priority < $min_priority || $priority > 1000) {
             return null;
         }
         $rule = compact('protocol', 'action', 'direction', 'priority') + [
             'ipType' => (int) $version, 'enabled' => true,
-            'locked' => $admin && ($post['locked'] ?? '1') === '1'
+            'locked' => $admin
         ];
         foreach (['source', 'destination'] as $side) {
             $address = trim($post[$side . 'Address'] ?? '');
@@ -348,13 +349,6 @@ trait VirtfusionModServerTools
                 }
                 $rule[$side . 'Port'] = $port;
             }
-        }
-        $note = trim($post['note'] ?? '');
-        if ($note !== '') {
-            if (!preg_match('/^.{1,255}$/uD', $note)) {
-                return null;
-            }
-            $rule['note'] = $note;
         }
         foreach (['type', 'code'] as $key) {
             $val = $post['icmp_' . $key] ?? '';

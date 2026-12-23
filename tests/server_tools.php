@@ -15,8 +15,8 @@ class ToolsHttp extends VirtfusionApi
             'firewallPending' => false, 'name' => 'eth1']
     ];
     public $rules = [
-        ['id' => 7, 'enabled' => true, 'locked' => true, 'note' => '<script>example</script>'],
-        ['id' => 8, 'enabled' => true, 'locked' => false, 'protocol' => 'tcp', 'destinationPort' => '443']
+        ['id' => 7, 'enabled' => true, 'locked' => true, 'priority' => 600],
+        ['id' => 8, 'enabled' => true, 'locked' => false, 'priority' => 900, 'protocol' => 'tcp', 'destinationPort' => '443']
     ];
     public $status = 200, $body = [], $readError = false;
     public function __construct() {}
@@ -87,7 +87,7 @@ $send = static function ($op, $fields = [], $admin = false) use ($customer, $pla
     $post = $fields + ['vf_op' => $op, 'vf_nic' => '1111111111', 'vf_interface_id' => '21'];
     return $tools->{$admin ? 'tabAdminFirewall' : 'tabFirewall'}($plan, $customer, [], $post);
 };
-$tcp = ['protocol' => 'tcp', 'ipType' => '4', 'direction' => 'in', 'priority' => '501',
+$tcp = ['protocol' => 'tcp', 'ipType' => '4', 'direction' => 'in', 'priority' => '900',
     'rule_action' => 'allow', 'destinationPort' => '443', 'sourceAddress' => '192.0.2.0/24'];
 $hasFirewall = static fn() => isset($tools->getClientServiceTabs($customer)['tabFirewall']);
 assertSameValue(true, $hasFirewall(), 'The VF service grants access without a local setting.');
@@ -119,7 +119,8 @@ foreach (['never-print-this', '<script>', 'vf_op=grant;', 'vf_op=revoke;', 'vf_o
     'rule_id=7;', 'name="locked"'] as $forbidden) {
     assertSameValue(false, str_contains($html, $forbidden), 'Client rendering must omit ' . $forbidden);
 }
-assertSameValue(true, str_contains($html, '&lt;script&gt;') && str_contains($html, 'rule_id=8;'), 'Escape notes.');
+assertSameValue(true, str_contains($html, 'rule_id=8;') && str_contains($html, '900'), 'Show user rule priority.');
+assertSameValue(true, str_contains($html, 'firewall.managed_rules') && !str_contains($html, '#7') && !str_contains($html, '600'), 'Managed rules omit IDs and priority.');
 assertSameValue(true, str_contains($send('counters'), '123 / 4000'), 'Display scoped counters.');
 foreach (['attach', 'grant', 'revoke', 'disable', 'rule_on', 'rule_off', 'delete', 'unsupported'] as $action) {
     $send($action, ['rule_id' => '7', 'admin' => '1', 'ruleset_id' => '5']);
@@ -133,7 +134,7 @@ foreach (['firewallUser' => false, 'owner' => ['extRelationId' => 99], 'suspende
     assertSameValue([], $transport->writes, 'Recheck server binding and ' . $key);
     $transport->server = $saved;
 }
-foreach ([['vf_nic' => '0000000000'], ['vf_interface_id' => '99'], ['ipType' => '6'], ['priority' => '499'],
+foreach ([['vf_nic' => '0000000000'], ['vf_interface_id' => '99'], ['ipType' => '6'], ['priority' => '499'], ['priority' => '500'],
     ['protocol' => 'icmp'], ['direction' => 'both', 'rate' => '5'], ['destinationPort' => '80-70'],
     ['rule_action' => 'reject'], ['sourceAddress' => '192.0.2.0/33'], ['rulesets' => [1]]] as $invalid) {
     $send('add', $invalid + $tcp);
@@ -142,7 +143,7 @@ foreach ([['vf_nic' => '0000000000'], ['vf_interface_id' => '99'], ['ipType' => 
 $transport->status = 201;
 $html = $send('add', $tcp + ['locked' => '1', 'server_id' => '555', 'apply' => 'true', 'rulesets' => '123']);
 assertSameValue([['servers/42/firewall/1111111111/rules', 'POST', [
-    'protocol' => 'tcp', 'action' => 'allow', 'direction' => 'in', 'priority' => 501,
+    'protocol' => 'tcp', 'action' => 'allow', 'direction' => 'in', 'priority' => 900,
     'ipType' => 4, 'enabled' => true, 'locked' => false, 'sourceAddress' => '192.0.2.0/24',
     'destinationPort' => '443'
 ]]], $transport->writes, 'Client creates only an unlocked single rule with the panel API.');
