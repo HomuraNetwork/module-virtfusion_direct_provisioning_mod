@@ -2332,7 +2332,7 @@ class VirtfusionDirectProvisioningMod extends Module
             'meta[cpu_throttle]' => [
                 'valid' => [
                     'if_set' => true,
-                    'rule' => ['matches', '/^(?:[0-9]|[1-9][0-9])$/D'],
+                    'rule' => ['matches', '/^(?:[0-9]|[1-9][0-9])?$/D'],
                     'message' => Language::_(
                         'VirtfusionDirectProvisioningMod.!error.meta.cpu_throttle.valid',
                         true

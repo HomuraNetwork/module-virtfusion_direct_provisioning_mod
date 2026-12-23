@@ -1300,6 +1300,13 @@ $server_package_rules = callPrivate($module, 'getPackageRules', [[
     'meta' => ['virtfusion-service_type' => 'server', 'ipv6' => '1']
 ]]);
 assertSameValue(false, isset($server_package_rules['meta[ipv6]']), 'No package permission is required.');
+$throttle_rule = $server_package_rules['meta[cpu_throttle]']['valid']['rule'] ?? null;
+$throttle_pattern = is_array($throttle_rule) ? (string) ($throttle_rule[1] ?? '') : '';
+assertSameValue(true, $throttle_pattern !== '', 'The package CPU throttle rule must exist.');
+foreach (['' => 1, '0' => 1, '5' => 1, '99' => 1, '100' => 0, '-1' => 0, '1.5' => 0, '05' => 0] as $value => $expected) {
+    assertSameValue($expected, (int) preg_match($throttle_pattern, (string) $value),
+        'Package CPU throttle validation for "' . $value . '".');
+}
 
 $public_label = callPrivate($module, 'publicServiceLabel');
 assertSameValue(39, strlen($public_label), 'Public service labels must use a prefixed UUID.');
