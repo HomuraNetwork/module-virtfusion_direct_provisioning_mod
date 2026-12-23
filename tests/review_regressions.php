@@ -481,6 +481,8 @@ function assertSameValue($expected, $actual, $message)
     }
 }
 
+$module_config = json_decode((string) file_get_contents(dirname(__DIR__) . '/config.json'));
+assertSameValue('1.0.0', $module_config->version ?? null, 'The Blesta module version must match the v1.0.0 release line.');
 $module = (new ReflectionClass(VirtfusionDirectProvisioningMod::class))->newInstanceWithoutConstructor();
 $module_reflection = new ReflectionClass(VirtfusionDirectProvisioningMod::class);
 foreach (['TRAFFIC_BLOCK_OPERATION_FIELD', 'RESOURCE_CHANGE_OPERATION_FIELD', 'PROVISION_CONFIG_FIELD'] as $constant_name) {

@@ -41,7 +41,7 @@ Download a Release archive and copy its module files so they sit directly inside
 
 For upgrades, back up the database and module directory, replace the complete module folder and run **Upgrade** in Blesta. Existing rows, packages, services and option IDs are preserved.
 
-The Blesta module version in `config.json` increases with each release (currently `2026.12.23.1`). GitHub release tags such as `v1.0.0` are publishing labels only and do not replace the internal Blesta version.
+The Blesta module version in `config.json` uses SemVer and matches the GitHub release tag (`1.0.0` / `v1.0.0`). Later releases follow `v1.0.1` for fixes, `v1.1.0` for features and `v2.0.0` for breaking changes. Earlier mod releases used date-based versions (`2026.x`).
 
 ## Module setup
 

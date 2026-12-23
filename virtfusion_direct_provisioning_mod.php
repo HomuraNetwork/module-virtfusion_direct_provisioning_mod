@@ -1623,21 +1623,10 @@ class VirtfusionDirectProvisioningMod extends Module
      */
     public function upgrade($current_version)
     {
-        if (version_compare($current_version, '1.0.1', '<')) {
-            if (!isset($this->ModuleManager)) {
-                Loader::loadModels($this, ['ModuleManager', 'Services']);
-            }
-            $modules = $this->ModuleManager->getByClass('virtfusion_direct_provisioning_mod');
-
-            // get mod info
-            foreach ($modules as $module) {
-                $rows = $this->ModuleManager->getRows($module->id);
-                foreach ($rows as $row) {
-                    $this->upgrade1_0_1($row);
-                }
-            }
+        // Legacy migrations only apply to the pre-semver date-numbered mod releases.
+        if (!preg_match('/^\d{4}\.\d{2}\.\d{2}/', (string) $current_version)) {
+            return;
         }
-
         if (version_compare($current_version, '2026.07.18.6', '<')) {
             $this->upgradeServiceFieldSchema();
         }
@@ -1700,58 +1689,6 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         return null;
-    }
-
-    private function upgrade1_0_1($row)
-    {
-        $api_token = null;
-        $hostname = null;
-        $module_row_id = null;
-
-        $meta = (array)$row->meta;
-
-        if (isset($meta['api_token']) && isset($meta['hostname'])) {
-            $api_token = $meta['api_token'];
-            $hostname = $meta['hostname'];
-            $module_row_id = $row->id;
-        }
-
-        if ($api_token && $hostname && $module_row_id) {
-            $services = $this->Services->getAll(
-                ['date_added' => 'DESC'],
-                true,
-                [],
-                [
-                    'services' => [
-                        'module_row_id' => $module_row_id
-                    ]
-                ]
-            );
-
-            $api = $this->getApi($api_token, $hostname);
-
-            foreach ($services as $service) {
-                $service_fields = $this->normalizeLegacyServiceFields($this->serviceFieldsToObject($service->fields));
-
-                $server_id = $service_fields->virtfusion_server_id;
-                $virtfusion_ipv6 = null;
-
-                $server_info = $api->get_query("servers/$server_id");
-                $server_data = json_decode($server_info['response']);
-                if (isset($server_data->data->network->interfaces[0]->ipv6[0])) {
-                    $ipv6_data = $server_data->data->network->interfaces[0]->ipv6[0];
-                    $virtfusion_ipv6 = $ipv6_data->subnet . '/' . $ipv6_data->cidr;
-                }
-
-                $insert = [
-                    'key' => 'virtfusion_ipv6_cidr',
-                    'value' => $virtfusion_ipv6
-                ];
-
-                $this->Services->editField($service->id, $insert);
-                unset($virtfusion_ipv6);
-            }
-        }
     }
 
     /**
