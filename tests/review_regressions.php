@@ -1887,7 +1887,8 @@ assertSameValue(
         && strpos($firewall_admin_source, 'advanced') !== false
         && strpos($firewall_admin_source, 'admin_locked_help') !== false
         && strpos($firewall_common_source, "html[data-bs-theme=\"dark\"] .vf-fw") !== false
-        && strpos($firewall_common_source, "--card-bg") !== false
+        && strpos($firewall_common_source, 'var(--text-muted,') !== false
+        && strpos($firewall_common_source, 'var(--border-color,') !== false
         && strpos($server_tools_source, "'admin_firewall'") !== false
         && strpos($server_tools_source, 'moduleThemeDir') !== false
         && strpos($server_tools_source, "'client'") !== false

@@ -11,7 +11,6 @@ $rules = $rules ?? [];
 $notice = $notice ?? null;
 $level = $level ?? 'warning';
 $native = $native ?? false;
-$counters = $counters ?? null;
 $switchable = $switchable ?? false;
 $draft = $draft ?? [];
 $refresh_failed = $refresh_failed ?? false;
@@ -20,53 +19,42 @@ require __DIR__ . '/firewall_common.php';
 
 <div class="vf-fw">
     <?php if ($notice !== null) { ?>
-        <div class="vf-note vf-note--<?php echo $esc($level); ?>" role="alert">
+        <div class="alert alert-<?php echo $esc($level); ?> mb-3 d-flex align-items-center" role="alert">
             <?php echo $fw_icon($level === 'success' ? 'check' : ($level === 'danger' ? 'ban' : 'info')); ?>
-            <span><?php echo $fw_t($notice); ?></span>
-            <?php if (!empty($http)) { ?><code class="vf-http"><?php echo 'HTTP ' . (int) $http; ?></code><?php } ?>
+            <span class="flex-grow-1"><?php echo $fw_t($notice); ?></span>
+            <?php if (!empty($http)) { ?><small class="vf-http">HTTP <?php echo (int) $http; ?></small><?php } ?>
         </div>
     <?php } ?>
     <?php if ($refresh_failed) { ?>
-        <div class="vf-note vf-note--warning" role="alert">
+        <div class="alert alert-warning mb-3 d-flex align-items-center" role="alert">
             <?php echo $fw_icon('warn'); ?>
-            <span><?php echo $fw_t('unavailable'); ?></span>
+            <span class="flex-grow-1"><?php echo $fw_t('unavailable'); ?></span>
         </div>
     <?php } ?>
 
     <?php if (isset($nic, $rules)) { ?>
-        <?php // Interface status and state actions ?>
-        <section class="vf-panel">
-            <div class="vf-panel-h">
-                <div>
-                    <span class="vf-panel-title"><?php echo $fw_icon('network'); ?><?php echo $fw_t('interface'); ?></span>
-                    <span class="vf-chip vf-chip--soft"><?php echo $fw_t($nic->role); ?></span>
-                    <code class="vf-if-tag"><?php echo $fw_esc($nic->name ?: $nic->tag); ?></code>
-                </div>
-                <div class="vf-head-side">
+        <?php // State strip: interface identity, filter state and the few actions an owner may use ?>
+        <div class="card mb-3">
+            <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="vf-title"><?php echo $fw_icon('network'); ?><span class="text-muted"><?php echo $fw_t($nic->role); ?></span>
+                        <code class="vf-if-tag"><?php echo $fw_esc($nic->name ?: $nic->tag); ?></code></span>
                     <?php $fw_state_chip($nic->enabled); ?>
                     <?php if ($nic->pending === true) { ?>
-                        <span class="vf-chip vf-chip--warn"><?php echo $fw_icon('clock'); ?><?php echo $fw_t('pending'); ?></span>
+                        <span class="badge vf-chip vf-chip--warn"><?php echo $fw_t('pending'); ?></span>
                     <?php } ?>
                 </div>
-            </div>
-            <div class="vf-panel-b">
-                <div class="vf-toolbar">
+                <div class="d-flex flex-wrap align-items-center gap-2">
                     <?php if (count($nics) > 1) { ?>
                         <?php $this->Form->create(null, ['class' => 'vf-form-inline']); ?>
-                            <div>
-                                <label class="vf-switch-label" for="vf-nic"><?php echo $fw_t('interface'); ?></label>
-                                <select id="vf-nic" name="vf_nic" class="form-control">
-                                    <?php foreach ($nics as $item) { ?>
-                                        <option value="<?php echo $fw_esc($item->tag); ?>" <?php echo $nic->tag === $item->tag ? 'selected' : ''; ?>>
-                                            <?php echo $fw_t($item->role) . ' · ' . $fw_esc($item->name ?: $item->tag); ?>
-                                        </option>
-                                    <?php } ?>
-                                </select>
-                            </div>
-                            <button class="btn vf-btn btn-outline-secondary" type="submit">
-                                <?php echo $fw_icon('sync'); ?>
-                                <span><?php echo $fw_t('view'); ?></span>
-                            </button>
+                            <select id="vf-nic" name="vf_nic" class="form-control vf-nic-select" aria-label="<?php echo $fw_t('view'); ?>">
+                                <?php foreach ($nics as $item) { ?>
+                                    <option value="<?php echo $fw_esc($item->tag); ?>" <?php echo $nic->tag === $item->tag ? 'selected' : ''; ?>>
+                                        <?php echo $fw_t($item->role) . ' · ' . $fw_esc($item->name ?: $item->tag); ?>
+                                    </option>
+                                <?php } ?>
+                            </select>
+                            <button class="btn btn-sm btn-outline-secondary" type="submit"><?php echo $fw_t('view'); ?></button>
                         <?php $this->Form->end(); ?>
                     <?php } ?>
                     <?php if ($switchable) {
@@ -76,106 +64,105 @@ require __DIR__ . '/firewall_common.php';
                         $fw_button('apply', null, true, 'primary');
                     } ?>
                 </div>
-                <?php if (!$switchable) { ?>
-                    <div class="vf-panel-hint"><?php echo $fw_t('switch_unavailable'); ?></div>
-                <?php } ?>
-                <div class="vf-panel-hint" style="margin-top:.55rem;">
-                    <?php echo $fw_t('help'); ?>
-                </div>
             </div>
-        </section>
+            <div class="card-body pt-0">
+                <p class="vf-hint mb-0">
+                    <?php echo (!$switchable ? $fw_t('switch_unavailable') . ' ' : '') . $fw_t('help'); ?>
+                </p>
+            </div>
+        </div>
 
-        <?php // Own unlocked rules ?>
-        <section class="vf-panel">
-            <div class="vf-panel-h">
-                <div>
-                    <span class="vf-panel-title"><?php echo $fw_icon('list'); ?><?php echo $fw_t('user_rules'); ?></span>
-                    <div class="vf-panel-hint"><?php echo $fw_t('rules_help'); ?></div>
-                </div>
-                <div class="vf-head-side">
-                    <?php if ($native) {
-                        $fw_button('counters', null, false, 'secondary');
-                    } ?>
-                    <span class="vf-chip vf-chip--count"><?php echo count($fw_user_rules) . ' × ' . $fw_t('rules'); ?></span>
-                </div>
+        <?php // Own unlocked rules with the add rule popout on top ?>
+        <div class="card mb-3">
+            <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span class="vf-title"><?php echo $fw_icon('list'); ?><?php echo $fw_t('user_rules'); ?></span>
+                <span class="badge vf-chip vf-chip--off"><?php echo count($fw_user_rules) . ' × ' . $fw_t('rules'); ?></span>
             </div>
-            <div class="vf-panel-b vf-panel-b--flush">
-                <?php echo $fw_render_rules($fw_user_rules, 'empty_custom'); ?>
-            </div>
-        </section>
+            <ul class="list-group list-group-flush">
+                <?php // Add rule popout: collapsed by default, opens inline like a popover pane ?>
+                <li class="list-group-item vf-add-row">
+                    <details class="vf-popout">
+                        <summary class="btn btn-sm btn-outline-primary vf-add-toggle">
+                            <?php echo $fw_icon('plus'); ?> <?php echo $fw_t('add'); ?>
+                        </summary>
+                        <div class="vf-add-panel">
+                            <p class="small text-muted mb-2"><?php echo $fw_t('rule_help') . ' ' . $fw_t('unmatched_allowed'); ?></p>
+                            <?php $fw_start('add'); ?>
+                            <div class="row">
+                                <?php
+                                $options = [
+                                    'direction' => ['in', 'out', 'both'],
+                                    'rule_action' => ['allow', 'deny'],
+                                    'protocol' => ['tcp', 'udp', 'icmp'],
+                                    'ipType' => ['4', '6']
+                                ];
+                                foreach ($options as $name => $choices) { ?>
+                                    <div class="col-6 col-md-3 mb-2">
+                                        <label class="vf-f-label" for="vf-r-<?php echo $fw_esc($name); ?>"><?php echo $fw_t($name); ?></label>
+                                        <select class="form-control" name="<?php echo $name; ?>" id="vf-r-<?php echo $fw_esc($name); ?>">
+                                            <?php foreach ($choices as $choice) { ?>
+                                                <option value="<?php echo $choice; ?>" <?php echo ($draft[$name] ?? '') === $choice ? 'selected' : ''; ?>>
+                                                    <?php echo $name === 'ipType' ? 'IPv' . $choice : strtoupper($choice); ?>
+                                                </option>
+                                            <?php } ?>
+                                        </select>
+                                    </div>
+                                <?php } ?>
+                                <?php foreach (['source', 'destination'] as $side) { ?>
+                                    <div class="col-12 col-md-4 mb-2">
+                                        <label class="vf-f-label" for="vf-r-<?php echo $fw_esc($side); ?>-addr"><?php echo $fw_t($side); ?></label>
+                                        <input class="form-control" id="vf-r-<?php echo $fw_esc($side); ?>-addr" name="<?php echo $side; ?>Address"
+                                            value="<?php echo $fw_esc($draft[$side . 'Address'] ?? ''); ?>">
+                                        <div class="vf-hint"><?php echo $fw_t('address_help'); ?></div>
+                                    </div>
+                                    <div class="col-6 col-md-2 mb-2">
+                                        <label class="vf-f-label" for="vf-r-<?php echo $fw_esc($side); ?>-port"><?php echo $fw_t('port'); ?></label>
+                                        <input class="form-control" id="vf-r-<?php echo $fw_esc($side); ?>-port" name="<?php echo $side; ?>Port"
+                                            value="<?php echo $fw_esc($draft[$side . 'Port'] ?? ''); ?>">
+                                    </div>
+                                <?php } ?>
+                                <div class="col-6 col-md-3 mb-2">
+                                    <label class="vf-f-label" for="vf-r-rank"><?php echo $fw_t('rank'); ?></label>
+                                    <select class="form-control" id="vf-r-rank" name="priority_rank">
+                                        <?php $rank = (int) ($draft['priority_rank'] ?? 0);
+                                        if (!$rank) {
+                                            $rank = (int) ($draft['priority'] ?? 0) - 900;
+                                        }
+                                        for ($i = 1; $i <= 10; ++$i) { ?>
+                                            <option value="<?php echo $i; ?>" <?php echo $i === $rank ? 'selected' : ''; ?>><?php echo $i; ?></option>
+                                        <?php } ?>
+                                    </select>
+                                    <div class="vf-hint"><?php echo $fw_t('rank_help'); ?></div>
+                                </div>
+                            </div>
+                            <div class="vf-builder-foot">
+                                <span class="vf-hint"><?php echo $fw_t('port_help'); ?></span>
+                                <button type="submit" class="btn btn-sm btn-primary">
+                                    <?php echo $fw_icon('plus'); ?> <?php echo $fw_t('add'); ?>
+                                </button>
+                            </div>
+                            <?php $this->Form->end(); ?>
+                        </div>
+                    </details>
+                </li>
+                <?php $fw_render_rules($fw_user_rules, 'empty_custom', false); ?>
+            </ul>
+        </div>
 
         <?php // Locked provider rules, collapsed ?>
         <?php if (!empty($fw_managed_rules)) { ?>
-            <details class="vf-panel">
-                <summary class="vf-panel-h">
-                    <span class="vf-panel-title">
+            <details class="card mb-3">
+                <summary class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <span class="vf-title">
+                        <span class="vf-caret"><?php echo $fw_icon('arrow'); ?></span>
                         <?php echo $fw_icon('lock'); ?><?php echo $fw_t('managed_rules'); ?>
                     </span>
-                    <span class="vf-head-side">
-                        <span class="vf-chip vf-chip--count"><?php echo count($fw_managed_rules) . ' × ' . $fw_t('rules'); ?></span>
-                    </span>
+                    <span class="badge vf-chip vf-chip--off"><?php echo count($fw_managed_rules) . ' × ' . $fw_t('rules'); ?></span>
                 </summary>
-                <div class="vf-panel-b vf-panel-b--flush">
-                    <?php echo $fw_render_rules($fw_managed_rules, 'empty'); ?>
-                </div>
+                <ul class="list-group list-group-flush">
+                    <?php $fw_render_rules($fw_managed_rules, 'empty', false); ?>
+                </ul>
             </details>
         <?php } ?>
-
-        <?php // Add a rule for this interface ?>
-        <section class="vf-panel vf-builder">
-            <div class="vf-panel-h">
-                <span class="vf-panel-title"><?php echo $fw_icon('plus'); ?><?php echo $fw_t('add'); ?></span>
-            </div>
-            <div class="vf-panel-b">
-                <?php $fw_start('add'); ?>
-                <div class="row g-3">
-                    <?php
-                    $options = [
-                        'direction' => ['in', 'out', 'both'],
-                        'rule_action' => ['allow', 'deny'],
-                        'protocol' => ['tcp', 'udp', 'icmp'],
-                        'ipType' => ['4', '6']
-                    ];
-                    foreach ($options as $name => $choices) { ?>
-                        <div class="col-sm-6 col-lg-3">
-                            <label class="form-label" for="vf-r-<?php echo $fw_esc($name); ?>"><?php echo $fw_t($name); ?></label>
-                            <select class="form-control" name="<?php echo $name; ?>" id="vf-r-<?php echo $fw_esc($name); ?>">
-                                <?php foreach ($choices as $choice) { ?>
-                                    <option value="<?php echo $choice; ?>" <?php echo ($draft[$name] ?? '') === $choice ? 'selected' : ''; ?>>
-                                        <?php echo $name === 'ipType' ? 'IPv' . $choice : strtoupper($choice); ?>
-                                    </option>
-                                <?php } ?>
-                            </select>
-                        </div>
-                    <?php } ?>
-                    <?php foreach (['source', 'destination'] as $side) { ?>
-                        <div class="col-sm-6 col-lg-4">
-                            <label class="form-label" for="vf-r-<?php echo $fw_esc($side); ?>-addr"><?php echo $fw_t($side); ?></label>
-                            <input class="form-control vf-builder-mono" id="vf-r-<?php echo $fw_esc($side); ?>-addr" name="<?php echo $side; ?>Address"
-                                value="<?php echo $fw_esc($draft[$side . 'Address'] ?? ''); ?>" placeholder="0.0.0.0/0 · ::/0">
-                        </div>
-                        <div class="col-sm-6 col-lg-2">
-                            <label class="form-label" for="vf-r-<?php echo $fw_esc($side); ?>-port"><?php echo $fw_t('port'); ?></label>
-                            <input class="form-control vf-builder-mono" id="vf-r-<?php echo $fw_esc($side); ?>-port" name="<?php echo $side; ?>Port"
-                                value="<?php echo $fw_esc($draft[$side . 'Port'] ?? ''); ?>" placeholder="443">
-                        </div>
-                    <?php } ?>
-                    <div class="col-sm-6">
-                        <label class="form-label" for="vf-r-priority"><?php echo $fw_t('priority'); ?></label>
-                        <input class="form-control vf-builder-mono" id="vf-r-priority" name="priority" type="number"
-                            min="900" max="1000" required value="<?php echo $fw_esc($draft['priority'] ?? '900'); ?>">
-                        <div class="vf-panel-hint"><?php echo $fw_t('priority_help_user'); ?></div>
-                    </div>
-                </div>
-                <div class="vf-builder-foot">
-                    <span class="vf-panel-hint"><?php echo $fw_t('rule_help') . ' ' . $fw_t('unmatched_allowed'); ?></span>
-                    <button type="submit" class="btn btn-primary vf-btn vf-submit">
-                        <?php echo $fw_icon('plus'); ?>
-                        <span><?php echo $fw_t('add'); ?></span>
-                    </button>
-                </div>
-                <?php $this->Form->end(); ?>
-            </div>
-        </section>
     <?php } ?>
 </div>

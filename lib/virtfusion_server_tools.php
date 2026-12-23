@@ -145,12 +145,12 @@ trait VirtfusionModServerTools
             [$row, $id, $api] = $context;
             $op = $post['vf_op'] ?? 'view';
             if (!is_string($op) || !in_array($op, [
-                'view', 'counters', 'add', 'rule_on', 'rule_off', 'delete', 'apply',
+                'view', 'add', 'rule_on', 'rule_off', 'delete', 'apply',
                 'enable', 'disable', 'grant', 'revoke', 'attach'
             ], true) || (!$admin && in_array($op, ['grant', 'revoke', 'attach'], true))) {
                 return $denied;
             }
-            $mutate = !in_array($op, ['view', 'counters'], true);
+            $mutate = !in_array($op, ['view'], true);
             if ($mutate) {
                 $lock = $this->acquireOperationLock('firewall', $row->id, $id);
                 if (!$lock) {
@@ -280,18 +280,8 @@ trait VirtfusionModServerTools
                     return $result + $fresh;
                 }
             }
-            $counters = null;
-            if ($op === 'counters') {
-                $stats = $this->toolsData($api->getFirewallCounters($id, $tag));
-                if (($stats->tag ?? null) === $tag && is_object($stats->rules ?? null)) {
-                    $counters = (array) $stats->rules;
-                } else {
-                    $result = ['notice' => 'no_counters', 'level' => 'warning'];
-                }
-            }
             $draft = $op === 'add' ? array_filter($post, 'is_string') : [];
-            return $result + compact('draft', 'admin', 'nics', 'nic', 'rules', 'owner', 'native', 'switchable',
-                'counters');
+            return $result + compact('draft', 'admin', 'nics', 'nic', 'rules', 'owner', 'native', 'switchable');
         } catch (Throwable $e) {
             return $writing ? ['level' => 'warning', 'notice' => 'unknown'] : $unavailable;
         } finally {
@@ -342,6 +332,11 @@ trait VirtfusionModServerTools
         $action = $post['rule_action'] ?? '';
         $direction = $post['direction'] ?? '';
         $priority = filter_var($post['priority'] ?? '', FILTER_VALIDATE_INT);
+        // Owners choose a simple 1-10 position; it maps onto the 901-910 tail of the user range.
+        if (!$admin && $priority === false && ($post['priority_rank'] ?? '') !== '') {
+            $rank = filter_var($post['priority_rank'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 10]]);
+            $priority = $rank === false ? null : 900 + $rank;
+        }
         $version = $post['ipType'] ?? '';
         $min_priority = $admin ? 500 : 900;
         $protocols = $admin

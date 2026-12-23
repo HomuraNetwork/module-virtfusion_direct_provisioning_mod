@@ -94,11 +94,6 @@ class VirtfusionServer
         return $this->api->submit($this->firewallPath($serverId, $tag) . '/rules', 'GET');
     }
 
-    public function getFirewallCounters($serverId, $tag)
-    {
-        return $this->api->submit($this->firewallPath($serverId, $tag) . '/counters', 'GET');
-    }
-
     public function setFirewallOwner($serverId, bool $enabled)
     {
         return $this->api->submit('servers/' . (int) $serverId . '/firewall/user', 'PUT', ['enabled' => $enabled]);

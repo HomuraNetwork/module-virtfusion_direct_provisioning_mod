@@ -31,9 +31,6 @@ class ToolsHttp extends VirtfusionApi
             'servers/42' => $this->server,
             'servers/42/interfaces' => $this->nics,
             'servers/42/firewall/1111111111/rules', 'servers/42/firewall/0123456789/rules' => $this->rules,
-            'servers/42/firewall/1111111111/counters' => [
-                'tag' => '1111111111', 'rules' => ['8' => ['matched' => ['packets' => 123, 'bytes' => 4000]]]
-            ],
             'servers/42/queue?results=20' => [
                 ['serverId' => 42, 'id' => 1, 'action' => 'build_server', 'state' => 'finished', 'progress' => 100],
                 ['serverId' => 99, 'action' => 'another-server']
@@ -119,10 +116,11 @@ foreach (['never-print-this', '<script>', 'vf_op=grant;', 'vf_op=revoke;', 'vf_o
     'rule_id=7;', 'name="locked"'] as $forbidden) {
     assertSameValue(false, str_contains($html, $forbidden), 'Client rendering must omit ' . $forbidden);
 }
-assertSameValue(true, str_contains($html, 'rule_id=8;') && str_contains($html, '900'), 'Show user rule priority.');
+assertSameValue(true, str_contains($html, 'rule_id=8;') && str_contains($html, 'name="priority_rank"'),
+    'Show owner rule tools with the simplified rule order choice instead of raw priorities.');
 assertSameValue(false, str_contains($html, 'firewall.advanced'), 'Hide native filter options from clients.');
+assertSameValue(false, str_contains($html, 'counters'), 'Drop the counters feature from the interface.');
 assertSameValue(true, str_contains($html, 'firewall.managed_rules') && !str_contains($html, '#7') && !str_contains($html, '600'), 'Managed rules omit IDs and priority.');
-assertSameValue(true, str_contains($send('counters'), '123 / 4000'), 'Display scoped counters.');
 foreach (['attach', 'grant', 'revoke', 'disable', 'rule_on', 'rule_off', 'delete', 'unsupported'] as $action) {
     $send($action, ['rule_id' => '7', 'admin' => '1', 'ruleset_id' => '5']);
     assertSameValue([], $transport->writes, 'Deny restricted client operation ' . $action);
@@ -149,6 +147,13 @@ assertSameValue([['servers/42/firewall/1111111111/rules', 'POST', [
     'ipType' => 4, 'enabled' => true, 'locked' => false, 'sourceAddress' => '192.0.2.0/24',
     'destinationPort' => '443'
 ]]], $transport->writes, 'Client creates only an unlocked single rule with the panel API.');
+$transport->writes = [];
+$send('add', ['priority' => '', 'priority_rank' => '7'] + $tcp);
+assertSameValue(900 + 7, $transport->writes[0][2]['priority'] ?? null,
+    'The owner rule order choice maps to the priority tail of the user range.');
+$transport->writes = [];
+$send('add', ['priority' => '', 'priority_rank' => '11'] + $tcp);
+assertSameValue([], $transport->writes, 'An out of range order is rejected with the direct priority.');
 assertSameValue(true, str_contains($html, 'firewall.saved'), 'A 201 is saved, not applied.');
 $transport->status = 200;
 $send('add', ['vf_nic' => '0123456789', 'vf_interface_id' => '22', 'ipType' => '6',
