@@ -9,7 +9,7 @@ This module uses its own directory (`virtfusion_direct_provisioning_mod`) and mo
 ## Features
 
 - Create, suspend, unsuspend and cancel VirtFusion 8 servers through the Blesta service lifecycle.
-- Configurable resources (CPU, memory, disk, traffic, IPv4, network speed, profiles, backup plan) through Blesta Configurable Options.
+- Configurable resources (CPU, memory, disk, traffic, IPv4, network speed, profiles) through Blesta Configurable Options.
 - Service upgrades/downgrades through Blesta's normal change-service flow, including disk growth without forced reboots.
 - Asynchronous OS installation and reinstallation with owner SSH key import, build progress polling over authenticated JSON.
 - Network management for IPv4 addresses and IPv6 enablement (staff), displaying real IPv6 addresses with prefix.
@@ -20,9 +20,9 @@ This module uses its own directory (`virtfusion_direct_provisioning_mod`) and mo
 
 ## Requirements
 
-- Blesta 6.0 or later
-- PHP 8.2 or later
-- VirtFusion 8.0 or later
+- Blesta 6.0.x
+- PHP 8.2–8.4
+- VirtFusion 8.0.1 or later (VirtFusion 8.0.1 fixes native IPv6 network filtering; regenerate filters on native v2 hypervisors after updating from 8.0.0)
 - A VirtFusion Global API token
 
 ## Installation
@@ -37,7 +37,11 @@ This module uses its own directory (`virtfusion_direct_provisioning_mod`) and mo
 3. Install **VirtFusion Direct Provisioning Mod**.
 4. Add a server (module row) and create packages as described below.
 
-Do not rename the module directory. For upgrades, back up the database and module directory, replace the complete module folder and run **Upgrade** in Blesta. Existing rows, packages, services and option IDs are preserved.
+Download a Release archive and copy its module files so they sit directly inside `components/modules/virtfusion_direct_provisioning_mod/` (do not keep the versioned folder from a GitHub source ZIP as an extra directory level). Do not rename the module directory.
+
+For upgrades, back up the database and module directory, replace the complete module folder and run **Upgrade** in Blesta. Existing rows, packages, services and option IDs are preserved.
+
+The Blesta module version in `config.json` increases with each release (currently `2026.12.23.1`). GitHub release tags such as `v1.0.0` are publishing labels only and do not replace the internal Blesta version.
 
 ## Module setup
 
@@ -66,7 +70,7 @@ Create a Blesta package with this module and select the **Server Group** and **S
 | Package ID | Server | VirtFusion package ID used to create the server. |
 | Block Size (GB or GiB) | Traffic Block | Default capacity for the Traffic Block product. |
 
-Backup plan, port speed and resource sizes are configured as Blesta **Configurable Options**, not Module Options. New services are created unbuilt; customers or staff install an operating system from the Manage page.
+Port speed and resource sizes are configured as Blesta **Configurable Options**, not Module Options. New services are created unbuilt; customers or staff install an operating system from the Manage page.
 
 ### Configurable Options
 
@@ -79,7 +83,6 @@ Module controls:
 | `networkSpeed` | Quantity or Dropdown | Create only. Combined inbound/outbound speed (`100 Mbps`, `1 Gbps`, ...). |
 | `additionalIpv4` | Quantity | Adds IPv4 addresses to the module Default IPv4 quantity. |
 | `additionalTraffic` | Quantity or Dropdown | Adds traffic units to the package's base allowance. |
-| `backupPlanId` | Dropdown | Backup plan ID (changeable later, `0` removes it). |
 | `cpuThrottle` | Quantity or Dropdown | CPU throttle 0-99 (changeable later). |
 | `addon_traffic` | Quantity or Dropdown | Traffic Block capacity; overrides `traffic` and the package Block Size. |
 
@@ -101,6 +104,12 @@ Create Server API options:
 | `additionalStorage2Enable` / `additionalStorage2Profile` / `additionalStorage2Capacity` | Second additional disk. |
 
 Legacy option names from the official module are resolved in memory: `additional_num_ips` → `additionalIpv4`, `additional_bandwidth` → `additionalTraffic`, `dynamic_hypervisor_group_id` → `hypervisorId`.
+
+The legacy `backupPlanId` option is ignored and hidden on service forms. VirtFusion 8.0.0 deprecated the legacy backup-plan endpoint (`PUT /servers/{serverId}/backups/plan/{planId}`) in favour of Backup Manager; configure backups in VirtFusion Backup Manager instead.
+
+Create-only options are `networkSpeed`, `networkSpeedInbound`, `networkSpeedOutbound`, `storageProfile`, `networkProfile`, `firewallRulesets`, `hypervisorAssetGroups` and the `additionalStorage*` placement, profile and capacity options. They are hidden during service edits.
+
+Disk capacity can only grow: a `storage` downgrade is rejected, and an accepted grow is applied by VirtFusion at the next power change without a forced reboot. `cpuThrottle` is applied right after server creation; if that request fails, the server ID is kept, the service is still provisioned and the Manage page offers **Retry configuration** instead of creating another server.
 
 ## Service management
 
@@ -143,13 +152,13 @@ Both modules must be installed in the same company, and the destination module m
 - **Sync to official** reverses the move if needed.
 - If a service field conversion needs review, fix the reported service and run **Resume field migration**.
 
-**Warning:** Sync to official moves every package, including products that exist only in this module. Traffic Block packages and their services have no equivalent in the official module, so the reverse sync is not a complete rollback while those products exist. Review or remove Mod-only packages and services before syncing back.
+**Warning:** Sync to official has no equivalent for products that exist only in this module (such as Traffic Block packages and their services), so it is not a complete rollback. The sync form requires an explicit confirmation checkbox plus a confirmation dialog, and the module refuses the reverse sync server-side while any Traffic Block package still belongs to it. Review or remove Mod-only packages and services before syncing back.
 
 Back up the Blesta database before syncing. Service IP fields use `virtfusion_primary_ipv4` and `virtfusion_secondary_ipv4`; update custom welcome emails that reference the old `{service.virtfusion_ip}` or `{service.virtfusion-base_ips}` tags.
 
 ## Client themes and views
 
-The module renders in the client portal under the classic Bootstrap 4 theme and under Blesta 6.1's Meridian (Bootstrap 5) theme. Icons are inline SVG and colors follow theme CSS variables (`--primary`, `--border-color`, `--text-muted`, ...) including dark mode (`data-theme="dark"` / `data-bs-theme="dark"`).
+The module renders in the client portal under the classic Bootstrap 4 theme and under Blesta 6.1's Meridian (Bootstrap 5) theme (Meridian compatibility is provided for the Blesta 6.1 beta). Icons are inline SVG and colors follow theme CSS variables (`--primary`, `--border-color`, `--text-muted`, ...) including dark mode (`data-theme="dark"` / `data-bs-theme="dark"`).
 
 Following Blesta 6.1's template view resolution, a template-specific directory under `views/<template>/` (e.g. `views/meridian/firewall.pdt`) overrides an individual view when present; otherwise `views/default/` is used. Static assets are always loaded from `views/default/`.
 

@@ -23,8 +23,8 @@ class VirtfusionDirectProvisioningMod extends Module
         self::ADDITIONAL_TRAFFIC_OPTION => 'additional_bandwidth',
         'hypervisorId' => 'dynamic_hypervisor_group_id'
     ];
-    private const BACKUP_PLAN_OPTION = 'backupPlanId';
     private const CPU_THROTTLE_OPTION = 'cpuThrottle';
+    private const PROVISION_CONFIG_FIELD = 'vf_provision_config';
     private const TRAFFIC_BLOCK_PRODUCT_TYPE = 'traffic_block';
     private const TRAFFIC_BLOCK_OPERATION_FIELD = 'vf_traffic_block_operation';
     private const RESOURCE_CHANGE_OPERATION_FIELD = 'vf_resource_change_operation';
@@ -99,6 +99,7 @@ class VirtfusionDirectProvisioningMod extends Module
     protected function getServerApiFromRow($row)
     {
         $api = $this->getApiFromRow($row);
+        $provision_config = ['fields' => [], 'pending' => []];
         $api->loadCommand('virtfusion_server');
         return new VirtfusionServer($api);
     }
@@ -1448,6 +1449,25 @@ class VirtfusionDirectProvisioningMod extends Module
         return 'wss://' . $module_row->meta->hostname . $path;
     }
 
+    private function syncUnsupportedPackages($module_id)
+    {
+        $rows = $this->Record->select(['packages.id', 'package_meta.value'])
+            ->from('packages')
+            ->innerJoin('package_meta', 'package_meta.package_id', '=', 'packages.id', false)
+            ->where('packages.module_id', '=', (int) $module_id)
+            ->where('package_meta.key', '=', 'virtfusion-service_type')
+            ->fetchAll();
+        $ids = [];
+        foreach ((array) $rows as $row) {
+            if (($row->value ?? null) === self::TRAFFIC_BLOCK_PRODUCT_TYPE) {
+                $ids[] = (int) ($row->id ?? 0);
+            }
+        }
+        $ids = array_values(array_unique(array_filter($ids)));
+        sort($ids);
+        return $ids;
+    }
+
     private function moduleHasOwnedData($module_id)
     {
         foreach (['module_rows', 'module_groups', 'module_meta', 'packages'] as $table) {
@@ -1462,12 +1482,18 @@ class VirtfusionDirectProvisioningMod extends Module
         return false;
     }
 
-    private function syncModuleOwnership($module, $action)
+    private function syncModuleOwnership($module, $action, bool $confirmed = false)
     {
         Loader::loadModels($this, ['ModuleManager']);
 
         $company_id = $module->company_id ?? Configure::get('Blesta.company_id');
         $mod_modules = $this->ModuleManager->getByClass(self::MOD_MODULE_CLASS, $company_id);
+        if ($action === 'to_official' && !$confirmed) {
+            return [
+                'success' => false,
+                'message' => Language::_('VirtfusionDirectProvisioningMod.sync.error.confirm_to_official', true)
+            ];
+        }
         if ($action === 'resume_fields') {
             // Ownership already moved. Only the current Mod instance may resume this pass.
             $id = (int) ($module->id ?? 0);
@@ -1511,6 +1537,17 @@ class VirtfusionDirectProvisioningMod extends Module
         // before moving ownership; the mod can still read that layout if the
         // ownership transaction is later rolled back.
         if (!$sync_from_official) {
+            $unsupported_packages = $this->syncUnsupportedPackages($source_module->id);
+            if (!empty($unsupported_packages)) {
+                return [
+                    'success' => false,
+                    'message' => Language::_(
+                        'VirtfusionDirectProvisioningMod.sync.error.mod_only_products',
+                        true,
+                        implode(', ', $unsupported_packages)
+                    )
+                ];
+            }
             $failed_service_id = $this->migrateModuleServiceFieldSchema($source_module->id, 'official');
             if ($failed_service_id !== null) {
                 return [
@@ -1788,7 +1825,11 @@ class VirtfusionDirectProvisioningMod extends Module
 
         $sync_result = null;
         if (isset($vars['sync_action']) && in_array($vars['sync_action'], ['from_official', 'to_official', 'resume_fields'], true)) {
-            $sync_result = $this->syncModuleOwnership($module, $vars['sync_action']);
+            $sync_result = $this->syncModuleOwnership(
+                $module,
+                $vars['sync_action'],
+                !empty($vars['confirm_to_official'])
+            );
             // Prevent AdminCompanyModules from persisting the sync action as module metadata.
             $vars = [];
 
@@ -2463,7 +2504,6 @@ class VirtfusionDirectProvisioningMod extends Module
         $create_config_options = $this->serverOptions($vars['configoptions'] ?? []);
         $ipv4_count = $this->getIpv4Quantity($package, $create_config_options);
         $server_id = 0;
-        $virtfusion_backup_plan_id = '';
         $virtfusion_build_state = 'awaiting_install';
         // Load the API
         $row = $this->getModuleRow();
@@ -2655,29 +2695,12 @@ class VirtfusionDirectProvisioningMod extends Module
                         return;
                     }
 
-                    if (isset($create_config_options[self::BACKUP_PLAN_OPTION])) {
-                        $virtfusion_backup_plan_id = $create_config_options[self::BACKUP_PLAN_OPTION];
-                    }
-
-                    if ($virtfusion_backup_plan_id !== '' && is_numeric($virtfusion_backup_plan_id)) {
-                        $backup_request = $server_api->setBackupPlan($server_id, $virtfusion_backup_plan_id);
-                        $this->log($row->meta->hostname . '| backup plan', $this->httpSummary($backup_request), 'output', in_array($backup_request['info']['http_code'], [200, 201, 204]));
-                    }
-
-                    if (isset($create_config_options[self::CPU_THROTTLE_OPTION])
-                        && $create_config_options[self::CPU_THROTTLE_OPTION] !== ''
-                        && is_numeric($create_config_options[self::CPU_THROTTLE_OPTION])) {
-                        $cpu_throttle_request = $server_api->modifyCpuThrottle($server_id, [
-                            'percent' => (int) $create_config_options[self::CPU_THROTTLE_OPTION]
-                        ]);
-                        $this->log(
-                            $row->meta->hostname . '| cpu throttle',
-                            $this->httpSummary($cpu_throttle_request),
-                            'output',
-                            $this->apiRequestSucceeded($cpu_throttle_request, [200, 201, 204])
-                        );
-                    }
-
+                    $provision_config = $this->applyProvisioningConfig(
+                        $row,
+                        $server_api,
+                        $server_id,
+                        $create_config_options
+                    );
                 } else {
                     $this->Input->setErrors(['api' => ['response' => 'Failed to get a response from the API. The action was unsuccessful.']]);
                     return;
@@ -2700,16 +2723,27 @@ class VirtfusionDirectProvisioningMod extends Module
                 'encrypted' => 0
             ],
             [
-                'key' => 'virtfusion_backup_plan_id',
-                'value' => $virtfusion_backup_plan_id,
-                'encrypted' => 0
-            ],
-            [
                 'key' => self::BUILD_STATE_FIELD,
                 'value' => $virtfusion_build_state,
                 'encrypted' => 0
             ],
         ];
+        foreach (($provision_config['fields'] ?? []) as $key => $value) {
+            if ($value !== null && $value !== '') {
+                $service_meta[] = ['key' => $key, 'value' => $value, 'encrypted' => 0];
+            }
+        }
+        if (!empty($provision_config['pending'])) {
+            $service_meta[] = [
+                'key' => self::PROVISION_CONFIG_FIELD,
+                'value' => json_encode([
+                    'status' => 'pending',
+                    'settings' => $provision_config['pending'],
+                    'updated_at' => date('c')
+                ]),
+                'encrypted' => 0
+            ];
+        }
 
         return $service_meta;
     }
@@ -2759,7 +2793,7 @@ class VirtfusionDirectProvisioningMod extends Module
                     unset($config_options[self::ADDITIONAL_TRAFFIC_OPTION]);
                 }
                 foreach (['memory', 'cpuCores', 'traffic', self::ADDITIONAL_TRAFFIC_OPTION, 'storage',
-                    self::BACKUP_PLAN_OPTION, self::CPU_THROTTLE_OPTION] as $key) {
+                    self::CPU_THROTTLE_OPTION] as $key) {
                     $target = $key === self::ADDITIONAL_TRAFFIC_OPTION ? 'traffic' : $key;
                     if (!isset($resume[$target]) && array_key_exists($key, $config_options)
                         && $this->configOptionValuesEqual(
@@ -2973,7 +3007,6 @@ class VirtfusionDirectProvisioningMod extends Module
                 'additionalStorage2Profile',
                 'additionalStorage1Capacity',
                 'additionalStorage2Capacity',
-                'backupPlanId',
                 'cpuThrottle'
             ] as $option_name) {
                 if (($option_name === self::ADDITIONAL_IPV4_OPTION
@@ -3517,10 +3550,8 @@ class VirtfusionDirectProvisioningMod extends Module
                     $server_api = new VirtfusionServer($api);
 
                     $package_changes = [
-                        'backupPlan' => $this->getServiceConfigOptionValue(
-                            $service,
-                            self::BACKUP_PLAN_OPTION
-                        ) === null,
+                        // Legacy backup plans are deprecated in VirtFusion 8; never overwrite them.
+                        'backupPlan' => false,
                         'cpu' => $this->getServiceConfigOptionValue($service, 'cpuCores') === null,
                         'memory' => $this->getServiceConfigOptionValue($service, 'memory') === null,
                         'primaryDiskReadIOPS' => true,
@@ -4279,7 +4310,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
     private function serverAllowsAction($server_info, $action)
     {
-        if ($action === 'vnc_disable') {
+        if (in_array($action, ['vnc_disable', 'retry_provision_config'], true)) {
             return true;
         }
         if ($server_info && !empty($server_info->has_active_tasks)) {
@@ -4337,6 +4368,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
         return [
             'available' => true,
+            'provisionConfigPending' => !empty($this->provisioningConfigPending($service_fields)),
             'built' => !empty($server_info->built),
             'builtAt' => $server_info->built_at ?? null,
             'buildFailed' => !empty($server_info->build_failed),
@@ -4623,6 +4655,9 @@ class VirtfusionDirectProvisioningMod extends Module
                     'password' => $password,
                     'queue_id' => (int) ($data->data->queueId ?? 0)
                 ];
+
+            case 'retry_provision_config':
+                return $this->retryProvisioningConfig($module_row, $server_api, $service, $service_fields);
 
             case 'resetpass_status':
                 $queue_id = filter_var($post['queue_id'] ?? null, FILTER_VALIDATE_INT, [
@@ -5047,7 +5082,7 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         if ($row && !empty($service_fields->virtfusion_server_id)
-            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip'], true)) {
+            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip', 'retry_provision_config'], true)) {
             $refreshed_server_info = $this->getRemoteServerInfo($row, $service_fields->virtfusion_server_id);
             if ($refreshed_server_info) {
                 $server_info = $refreshed_server_info;
@@ -5082,6 +5117,7 @@ class VirtfusionDirectProvisioningMod extends Module
         $this->view->set('message', $message);
         $this->view->set('action_result', $action_result);
         $this->view->set('service_fields', $service_fields);
+        $this->view->set('provision_config_pending', $this->provisioningConfigPending($service_fields));
         $this->view->set('package', $package);
         $this->view->set('is_admin', false);
         $this->view->set('service_id', $service->id);
@@ -5224,7 +5260,7 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         if ($row && !empty($service_fields->virtfusion_server_id)
-            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip', 'set_primary_ipv4', 'enable_ipv6'], true)) {
+            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip', 'set_primary_ipv4', 'enable_ipv6', 'retry_provision_config'], true)) {
             $refreshed_server_info = $this->getRemoteServerInfo($row, $service_fields->virtfusion_server_id);
             if ($refreshed_server_info) {
                 $server_info = $refreshed_server_info;
@@ -5259,6 +5295,7 @@ class VirtfusionDirectProvisioningMod extends Module
         $this->view->set('message', $message);
         $this->view->set('action_result', $action_result);
         $this->view->set('service_fields', $service_fields);
+        $this->view->set('provision_config_pending', $this->provisioningConfigPending($service_fields));
         $this->view->set('package', $package);
         $this->view->set('is_admin', true);
         $this->view->set(
@@ -5685,6 +5722,137 @@ class VirtfusionDirectProvisioningMod extends Module
         }
     }
 
+    private function provisioningConfigPending($service_fields)
+    {
+        $state = json_decode((string) ($service_fields->{self::PROVISION_CONFIG_FIELD} ?? ''), true);
+        if (!is_array($state) || ($state['status'] ?? null) !== 'pending') {
+            return null;
+        }
+        $pending = [];
+        $throttle = $state['settings']['cpuThrottle'] ?? ($state['cpuThrottle'] ?? null);
+        if ($throttle !== null && $throttle !== '' && is_numeric($throttle)) {
+            $pending['cpuThrottle'] = (int) $throttle;
+        }
+        return $pending ?: null;
+    }
+
+    private function applyProvisioningConfig($module_row, $server_api, $server_id, array $config_options)
+    {
+        $fields = [];
+        $pending = [];
+        $percent = trim((string) ($config_options[self::CPU_THROTTLE_OPTION] ?? ''));
+        if ($percent !== '' && is_numeric($percent)) {
+            try {
+                $request = $server_api->modifyCpuThrottle($server_id, ['percent' => (int) $percent]);
+                $success = $this->apiRequestSucceeded($request, [200, 201, 204]);
+                $this->log(
+                    $module_row->meta->hostname . '| cpu throttle',
+                    $this->httpSummary($request),
+                    'output',
+                    $success
+                );
+            } catch (\Throwable $e) {
+                // The server already exists; keep provisioning and surface the failure for retry.
+                $success = false;
+                $this->log(
+                    ($module_row->meta->hostname ?? 'VirtFusion') . '| cpu throttle exception',
+                    get_class($e),
+                    'output',
+                    false
+                );
+            }
+            if ($success) {
+                $fields['virtfusion_cpu_throttle'] = (int) $percent;
+            } else {
+                $pending['cpuThrottle'] = (int) $percent;
+            }
+        }
+        return ['fields' => $fields, 'pending' => $pending];
+    }
+
+    private function retryProvisioningConfig($module_row, $server_api, $service, $service_fields)
+    {
+        $pending = $this->provisioningConfigPending($service_fields);
+        if (!$pending) {
+            $this->Input->setErrors(['api' => ['response' => Language::_(
+                'VirtfusionDirectProvisioningMod.!error.provision_config.none', true
+            )]]);
+            return null;
+        }
+        $server_id = (int) $service_fields->virtfusion_server_id;
+        $lock = $this->acquireOperationLock('provision_config', $module_row->id, $server_id);
+        if (!$lock) {
+            $this->Input->setErrors(['api' => ['response' => Language::_(
+                'VirtfusionDirectProvisioningMod.!error.provision_config.busy', true
+            )]]);
+            return null;
+        }
+        try {
+            $fields = [];
+            $failed = [];
+            foreach ($pending as $option => $value) {
+                if ($option !== 'cpuThrottle') {
+                    continue;
+                }
+                $request = $server_api->modifyCpuThrottle($server_id, ['percent' => (int) $value]);
+                $success = $this->apiRequestSucceeded($request, [200, 201, 204]);
+                $this->log(
+                    $module_row->meta->hostname . '| cpu throttle retry',
+                    $this->httpSummary($request),
+                    'output',
+                    $success
+                );
+                if ($success) {
+                    $fields['virtfusion_cpu_throttle'] = (int) $value;
+                } else {
+                    $failed[] = $option;
+                }
+            }
+            Loader::loadModels($this, ['Services']);
+            foreach ($fields as $key => $value) {
+                $this->Services->editField((int) $service->id, [
+                    'key' => $key,
+                    'value' => $value,
+                    'encrypted' => false
+                ]);
+            }
+            if (!$failed) {
+                $completed = ['status' => 'completed', 'updated_at' => date('c')];
+                $this->Services->editField((int) $service->id, [
+                    'key' => self::PROVISION_CONFIG_FIELD,
+                    'value' => json_encode($completed),
+                    'encrypted' => false
+                ]);
+                if ($this->Services->errors()) {
+                    $this->Input->setErrors(['api' => ['response' => Language::_(
+                        'VirtfusionDirectProvisioningMod.!error.provision_config.save', true
+                    )]]);
+                    return null;
+                }
+                $service_fields->{self::PROVISION_CONFIG_FIELD} = json_encode($completed);
+                foreach ($fields as $key => $value) {
+                    $service_fields->{$key} = $value;
+                }
+                return Language::_('VirtfusionDirectProvisioningMod.tabManage.provision_config_applied', true);
+            }
+            if ($this->Services->errors()) {
+                $this->Input->setErrors(['api' => ['response' => Language::_(
+                    'VirtfusionDirectProvisioningMod.!error.provision_config.save', true
+                )]]);
+                return null;
+            }
+            $this->Input->setErrors(['api' => ['response' => Language::_(
+                'VirtfusionDirectProvisioningMod.!error.provision_config.failed', true
+            )]]);
+            return null;
+        } catch (\Throwable $e) {
+            $this->setModuleActionException($module_row, 'provision config exception', $e);
+            return null;
+        } finally {
+            $this->releaseOperationLock($lock);
+        }
+    }
+
     private function applyConfigurableServerOptions($module_row, $service_fields, array $vars)
     {
         $updated_fields = [];
@@ -5699,21 +5867,6 @@ class VirtfusionDirectProvisioningMod extends Module
 
         $server_api = $this->getServerApiFromRow($module_row);
         $server_id = $service_fields->virtfusion_server_id;
-
-        if (!$err_msg && isset($vars['configoptions'][self::BACKUP_PLAN_OPTION])) {
-            $backup_plan_id = trim((string) $vars['configoptions'][self::BACKUP_PLAN_OPTION]);
-
-            if ($backup_plan_id !== '' && is_numeric($backup_plan_id)) {
-                $request = $server_api->setBackupPlan($server_id, $backup_plan_id);
-                $this->log($module_row->meta->hostname . '| backup plan', $this->httpSummary($request), 'output', in_array($request['info']['http_code'], [200, 201, 204]));
-
-                if (!in_array($request['info']['http_code'], [200, 201, 204])) {
-                    $err_msg = 'There was an error while updating the backup plan.';
-                } else {
-                    $updated_fields['virtfusion_backup_plan_id'] = $backup_plan_id;
-                }
-            }
-        }
 
         if (!$err_msg && isset($vars['configoptions'][self::CPU_THROTTLE_OPTION])) {
             $percent = trim((string) $vars['configoptions'][self::CPU_THROTTLE_OPTION]);
@@ -5858,7 +6011,8 @@ class VirtfusionDirectProvisioningMod extends Module
             'email',
             'swap',
             'vnc',
-            'ipv6'
+            'ipv6',
+            'backupPlanId'
         ];
         $create_only_names = [
             'hypervisorId',

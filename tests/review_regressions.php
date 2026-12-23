@@ -430,6 +430,8 @@ class TestableVirtfusionModule extends VirtfusionDirectProvisioningMod
     public $Services;
     public $Input;
     public $Date;
+    public $ModuleManager;
+    public $Record;
     public $logs = [];
 
     public function log(...$arguments)
@@ -481,7 +483,7 @@ function assertSameValue($expected, $actual, $message)
 
 $module = (new ReflectionClass(VirtfusionDirectProvisioningMod::class))->newInstanceWithoutConstructor();
 $module_reflection = new ReflectionClass(VirtfusionDirectProvisioningMod::class);
-foreach (['TRAFFIC_BLOCK_OPERATION_FIELD', 'RESOURCE_CHANGE_OPERATION_FIELD'] as $constant_name) {
+foreach (['TRAFFIC_BLOCK_OPERATION_FIELD', 'RESOURCE_CHANGE_OPERATION_FIELD', 'PROVISION_CONFIG_FIELD'] as $constant_name) {
     assertSameValue(
         true,
         strlen($module_reflection->getReflectionConstant($constant_name)->getValue()) <= 32,
@@ -1959,12 +1961,12 @@ $hidden_options = callPrivate($resource_module, 'provisioningOptionVisibilityHtm
 assertSameValue(true, strpos($hidden_options, '10') !== false, 'Service forms must hide the legacy OS option.');
 assertSameValue(true, strpos($hidden_options, '11') !== false, 'Service forms must hide the legacy VNC option.');
 assertSameValue(true, strpos($hidden_options, '13') !== false, 'Service forms must hide legacy autoBuild.');
-assertSameValue(false, strpos($hidden_options, '12') !== false, 'Backup plan must remain available during creation.');
+assertSameValue(true, strpos($hidden_options, '12') !== false, 'Legacy backup plan option must be hidden during creation.');
 
 $edit_hidden_options = callPrivate($resource_module, 'provisioningOptionVisibilityHtml', [1, true]);
 assertSameValue(true, strpos($edit_hidden_options, '13') !== false, 'Service edits must hide legacy autoBuild.');
 assertSameValue(true, strpos($edit_hidden_options, '14') !== false, 'Service edits must hide create-only networkSpeed.');
-assertSameValue(false, strpos($edit_hidden_options, '12') !== false, 'Service edits must keep backupPlanId available.');
+assertSameValue(true, strpos($edit_hidden_options, '12') !== false, 'Legacy backup plan option must stay hidden during service edits.');
 assertSameValue(false, strpos($edit_hidden_options, '15') !== false, 'Service edits must keep the storage option editable.');
 
 $no_build_vnc = callPrivate($resource_module, 'applyConfigurableServerOptions', [
@@ -1977,6 +1979,116 @@ assertSameValue('', $no_build_vnc['errors']['err_msg'], 'Services must ignore VN
 assertSameValue(false, str_contains($server_overview_template, 'storage_mismatch')
     || str_contains($server_overview_template, 'storage.open_ticket')
     || str_contains($module_source, 'storageMismatch('), 'Disk bonuses do not require tickets or package lookups.');
+
+$provision_module = (new ReflectionClass(TestableVirtfusionModule::class))->newInstanceWithoutConstructor();
+$provision_module->serverApi = new class {
+    public $fail = true;
+    public $calls = [];
+    public function modifyCpuThrottle($id, array $vars)
+    {
+        $this->calls[] = [$id, $vars];
+        return ['info' => ['http_code' => $this->fail ? 500 : 200], 'response' => '{}'];
+    }
+};
+$provision_module->Services = new class {
+    public $fields = [];
+    public function editField($id, array $field)
+    {
+        $this->fields[$field['key']] = $field['value'];
+    }
+    public function errors()
+    {
+        return false;
+    }
+};
+$provision_module->Input = new class {
+    public $errors = [];
+    public function setErrors($errors) { $this->errors = $errors; }
+    public function errors() { return $this->errors; }
+};
+$provision_row = (object) ['id' => 9, 'meta' => (object) ['hostname' => 'vf.example']];
+$provision_service = (object) ['id' => 77];
+$provision_fields = (object) ['virtfusion_server_id' => '42'];
+$first_provision = callPrivate($provision_module, 'applyProvisioningConfig', [
+    $provision_row,
+    $provision_module->serverApi,
+    42,
+    ['cpuThrottle' => '25']
+]);
+assertSameValue([], $first_provision['fields'], 'A failed post-create step must not report applied fields.');
+assertSameValue(['cpuThrottle' => 25], $first_provision['pending'], 'A failed CPU throttle must be journaled for retry.');
+assertSameValue(true,
+    str_contains($add_service_source, 'applyProvisioningConfig(')
+    && str_contains($add_service_source, 'self::PROVISION_CONFIG_FIELD')
+    && str_contains($add_service_source, "'virtfusion_server_id'"),
+    'Server creation must keep the created server ID and journal failed post-create settings for retry.');
+$provision_field_key = $module_reflection->getReflectionConstant('PROVISION_CONFIG_FIELD')->getValue();
+$provision_fields->{$provision_field_key} = json_encode([
+    'status' => 'pending',
+    'settings' => $first_provision['pending']
+]);
+assertSameValue(
+    ['cpuThrottle' => 25],
+    callPrivate($provision_module, 'provisioningConfigPending', [$provision_fields]),
+    'The pending provisioning settings must be read back from service metadata.'
+);
+$failed_retry = callPrivate($provision_module, 'retryProvisioningConfig', [
+    $provision_row, $provision_module->serverApi, $provision_service, $provision_fields
+]);
+assertSameValue(null, $failed_retry, 'A failed retry must keep the configuration pending.');
+assertSameValue(true, !empty($provision_module->Input->errors['api']['response']), 'A failed retry must report an error.');
+$provision_module->serverApi->fail = false;
+$applied_retry = callPrivate($provision_module, 'retryProvisioningConfig', [
+    $provision_row, $provision_module->serverApi, $provision_service, $provision_fields
+]);
+assertSameValue(true, str_contains((string) $applied_retry, 'provision_config_applied'), 'A successful retry must report completion.');
+assertSameValue(25, $provision_module->Services->fields['virtfusion_cpu_throttle'] ?? null, 'A successful retry must save the applied throttle.');
+assertSameValue(null, callPrivate($provision_module, 'provisioningConfigPending', [$provision_fields]),
+    'The pending provisioning state must be cleared after success.');
+assertSameValue(false, str_contains($module_source, 'setBackupPlan('), 'The deprecated legacy backup plan endpoint must not be called.');
+assertSameValue(false, str_contains($server_api_source, 'function setBackupPlan'), 'Remove the deprecated backup plan API wrapper.');
+$provision_notice_template = file_get_contents(__DIR__ . '/../views/default/provision_config_notice.pdt');
+assertSameValue(true, str_contains($module_source, "'retry_provision_config'")
+    && str_contains($provision_notice_template, 'retry_provision_config')
+    && str_contains($client_manage_template, 'provision_config_notice.pdt')
+    && str_contains($admin_manage_template, 'provision_config_notice.pdt'),
+    'The Manage page must offer a retry for interrupted provisioning settings on both client and staff tabs.');
+
+$sync_module = (new ReflectionClass(TestableVirtfusionModule::class))->newInstanceWithoutConstructor();
+$sync_module->Input = new class {
+    public $errors = [];
+    public function setErrors($errors) { $this->errors = $errors; }
+    public function errors() { return $this->errors; }
+};
+$sync_module->ModuleManager = new class {
+    public function getByClass($name, $company)
+    {
+        return $name === 'virtfusion_direct_provisioning_mod'
+            ? [(object) ['id' => 8]]
+            : [(object) ['id' => 7]];
+    }
+};
+$sync_module->Record = new class {
+    public $unsupported = [];
+    public function select($fields = null) { return $this; }
+    public function from($table) { return $this; }
+    public function innerJoin($table, $left, $op, $right, $bind = true) { return $this; }
+    public function where($field, $op, $value) { return $this; }
+    public function fetch() { return false; }
+    public function fetchAll() { return $this->unsupported; }
+};
+$sync_mod = (object) ['id' => 8, 'company_id' => 5];
+$unconfirmed_back = callPrivate($sync_module, 'syncModuleOwnership', [$sync_mod, 'to_official', false]);
+assertSameValue(false, $unconfirmed_back['success'], 'Sync to official must require explicit confirmation.');
+assertSameValue(true, str_contains($unconfirmed_back['message'], 'sync.error.confirm_to_official'),
+    'Missing confirmation must be rejected server-side.');
+$sync_module->Record->unsupported = [(object) ['id' => 12, 'value' => 'traffic_block']];
+$blocked_back = callPrivate($sync_module, 'syncModuleOwnership', [$sync_mod, 'to_official', true]);
+assertSameValue(false, $blocked_back['success'], 'Sync to official must be rejected when Mod-only products exist.');
+assertSameValue(true, str_contains($blocked_back['message'], 'sync.error.mod_only_products'),
+    'The rejection must name the unsupported Mod-only packages.');
+assertSameValue(true, str_contains(file_get_contents(__DIR__ . '/../views/default/manage.pdt'), 'confirm_to_official'),
+    'The staff sync form must require the extra confirmation checkbox.');
 
 $diskApi = new class extends FakeResourceServerApi {
     public $disk = ['drive' => 'a', 'primary' => true, 'sizeGb' => 120, 'pending' => null];

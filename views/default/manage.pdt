@@ -29,6 +29,12 @@
 
         <?php $this->Form->create(); ?>
         <?php $this->Form->fieldHidden('sync_action', 'to_official'); ?>
+        <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" name="confirm_to_official" value="1" id="syncConfirmToOfficial" required>
+            <label class="form-check-label small" for="syncConfirmToOfficial">
+                <?php $this->_('VirtfusionDirectProvisioningMod.sync.confirm.to_official_checkbox'); ?>
+            </label>
+        </div>
         <button type="submit" class="btn btn-outline-secondary" onclick="return confirm('<?php echo $this->Html->safe(
             $this->_('VirtfusionDirectProvisioningMod.sync.confirm.to_official', true)
         ); ?>');">

@@ -39,6 +39,9 @@ $lang['VirtfusionDirectProvisioningMod.sync.success.to_official'] = 'Mod data no
 $lang['VirtfusionDirectProvisioningMod.sync.error.modules_missing'] = 'Both the official module and the mod must be installed for synchronization.';
 $lang['VirtfusionDirectProvisioningMod.sync.error.destination_not_empty'] = 'The destination module already owns rows, groups, packages, or metadata. Synchronization was stopped to avoid merging data.';
 $lang['VirtfusionDirectProvisioningMod.sync.error.database'] = 'The database synchronization failed and was rolled back.';
+$lang['VirtfusionDirectProvisioningMod.sync.confirm.to_official_checkbox'] = 'I understand this moves all rows, groups and packages back to the official module and that Traffic Block and other mod-only packages must be removed first.';
+$lang['VirtfusionDirectProvisioningMod.sync.error.confirm_to_official'] = 'Confirm the sync to official with the checkbox before submitting.';
+$lang['VirtfusionDirectProvisioningMod.sync.error.mod_only_products'] = 'Sync to official was stopped: this module has packages without an official equivalent (Traffic Block package IDs: %1$s). Remove or reassign them before syncing back.';
 $lang['VirtfusionDirectProvisioningMod.sync.error.service_fields'] = 'Service #%1$s could not be converted to the field layout required by the official module. Synchronization was not started.';
 $lang['VirtfusionDirectProvisioningMod.sync.warning.service_fields'] = 'Ownership was synchronized, but service #%1$s kept its official field layout because field cleanup failed. Review the service and use Resume field migration to continue.';
 
@@ -184,6 +187,10 @@ $lang['VirtfusionDirectProvisioningMod.service_fields.server_id'] = 'Server ID';
 
 // Manage
 $lang['VirtfusionDirectProvisioningMod.tabManage'] = 'Manage';
+$lang['VirtfusionDirectProvisioningMod.!error.provision_config.none'] = 'There is no pending provisioning configuration to retry.';
+$lang['VirtfusionDirectProvisioningMod.!error.provision_config.busy'] = 'Another operation is running for this server. Try again after it finishes.';
+$lang['VirtfusionDirectProvisioningMod.!error.provision_config.failed'] = 'The pending provisioning configuration could not be applied. Retry or check VirtFusion.';
+$lang['VirtfusionDirectProvisioningMod.!error.provision_config.save'] = 'The provisioning configuration was applied, but the service record could not be saved. Refresh the page to verify.';
 $lang['VirtfusionDirectProvisioningMod.tabManage.actions'] = 'Actions';
 $lang['VirtfusionDirectProvisioningMod.tabManage.operating_system'] = 'Operating System';
 $lang['VirtfusionDirectProvisioningMod.tabManage.more_features'] = 'More Features';
@@ -229,6 +236,10 @@ $lang['VirtfusionDirectProvisioningMod.tabManage.install_button'] = 'Install';
 $lang['VirtfusionDirectProvisioningMod.tabManage.reinstall_button'] = 'Reinstall';
 $lang['VirtfusionDirectProvisioningMod.tabManage.install_started'] = 'The operating system installation has started.';
 $lang['VirtfusionDirectProvisioningMod.tabManage.reinstall_started'] = 'The operating system reinstall has started.';
+$lang['VirtfusionDirectProvisioningMod.tabManage.provision_config_pending'] = 'The server was created, but some provisioning options could not be applied yet:';
+$lang['VirtfusionDirectProvisioningMod.tabManage.provision_config_cpu_throttle'] = 'CPU throttle: %1$s%%';
+$lang['VirtfusionDirectProvisioningMod.tabManage.provision_config_retry'] = 'Retry configuration';
+$lang['VirtfusionDirectProvisioningMod.tabManage.provision_config_applied'] = 'Provisioning configuration applied.';
 $lang['VirtfusionDirectProvisioningMod.tabManage.ipv6_title'] = 'IPv6';
 $lang['VirtfusionDirectProvisioningMod.tabManage.ipv6_build_help'] = 'Enable IPv6 networking during this installation.';
 $lang['VirtfusionDirectProvisioningMod.tabManage.ipv6_enabled_help'] = 'IPv6 is already enabled on this server.';

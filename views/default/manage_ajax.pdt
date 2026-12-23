@@ -169,6 +169,10 @@
         if (refreshButton) {
             refreshButton.disabled = !!state.busy;
         }
+        var provisionNotice = current.querySelector('[data-vf-provision-config-pending]');
+        if (provisionNotice) {
+            provisionNotice.hidden = !state.provisionConfigPending;
+        }
 
         Object.keys(state.resources || {}).forEach(function (name) {
             updateMeter(current, name, state.resources[name]);
