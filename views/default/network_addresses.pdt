@@ -6,7 +6,6 @@ $vf_network = $server_info->network_addresses ?? (object) [
 ];
 $vf_ipv6_available = !empty($server_info->ipv6_available);
 $vf_ipv6_enabled = !empty($server_info->ipv6_enabled);
-$vf_ipv6_manageable = !empty($server_info->ipv6_manageable);
 $vf_ipv6_display = $vf_network->ipv6_available_blocks ?? [];
 $vf_is_admin = !empty($is_admin);
 $vf_os_prefix = $vf_is_admin ? 'virtfusionAdminOs' : 'virtfusionClientOs';
@@ -98,14 +97,14 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                             <li class="mb-2"><code class="text-break"><?php echo $this->Html->safe($vf_address); ?></code></li>
                         <?php } ?>
                     </ul>
-                    <span class="text-muted" data-vf-network-empty="ipv6" <?php echo empty($vf_ipv6_display) && !($vf_ipv6_manageable && $vf_ipv6_available) ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.none'); ?></span>
-                    <div class="small text-muted mb-2" data-vf-ipv6-available-note <?php echo $vf_ipv6_manageable && $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_available'); ?></div>
+                    <span class="text-muted" data-vf-network-empty="ipv6" <?php echo empty($vf_ipv6_display) ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_not_available'); ?></span>
+                    <div class="small text-muted mb-2" data-vf-ipv6-available-note <?php echo $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_available'); ?></div>
                     <button
                         type="button"
                         class="btn btn-sm btn-outline-primary"
                         data-vf-ipv6-choice-open="<?php echo $vf_os_prefix; ?>"
                         data-vf-template-available="<?php echo empty($server_info->os_templates) ? 'false' : 'true'; ?>"
-                        <?php echo $vf_ipv6_manageable && $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>
+                        <?php echo $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>
                         <?php echo !empty($tasks_locked) || empty($server_info->os_templates) ? 'disabled' : ''; ?>
                     >
                         <i class="fas fa-network-wired" aria-hidden="true"></i>

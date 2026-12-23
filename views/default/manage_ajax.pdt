@@ -204,19 +204,27 @@
         var ipv6Action = current.querySelector('[data-vf-ipv6-choice-open]');
         var ipv6Note = current.querySelector('[data-vf-ipv6-available-note]');
         var ipv6Empty = current.querySelector('[data-vf-network-empty="ipv6"]');
-        var showIpv6Action = !!(state.network && state.network.ipv6Manageable
-            && state.network.ipv6Available && !state.network.ipv6Enabled);
+        var ipv6Available = !!(state.network && state.network.ipv6Available);
+        var ipv6Enabled = !!(state.network && state.network.ipv6Enabled);
+        var showIpv6Action = ipv6Available && !ipv6Enabled;
         current.querySelectorAll('[data-vf-ipv6-option]').forEach(function (option) {
             var toggle = option.querySelector('[data-vf-ipv6-toggle]');
-            var enabled = !!(state.network && state.network.ipv6Enabled);
-            option.hidden = !(state.network && state.network.ipv6Manageable);
-            // Keep an explicit user choice across polling while the remote state is unchanged.
-            if (toggle.disabled || option.hidden || toggle.defaultChecked !== enabled) {
-                toggle.defaultChecked = enabled;
-                toggle.checked = enabled;
+            var choice = option.querySelector('[data-vf-ipv6-choice]');
+            option.hidden = !ipv6Available;
+            if (toggle) {
+                // Keep an explicit user choice across polling while the remote state is unchanged.
+                if (toggle.disabled || option.hidden || toggle.defaultChecked !== ipv6Enabled) {
+                    toggle.defaultChecked = ipv6Enabled;
+                    toggle.checked = ipv6Enabled;
+                }
+                toggle.disabled = !ipv6Available;
             }
-            toggle.disabled = option.hidden;
-            option.querySelector('[data-vf-ipv6-choice]').disabled = option.hidden;
+            if (choice) {
+                choice.disabled = !ipv6Available;
+            }
+        });
+        current.querySelectorAll('[data-vf-ipv6-unavailable]').forEach(function (element) {
+            element.hidden = ipv6Available;
         });
         if (ipv6Action) {
             ipv6Action.hidden = !showIpv6Action;

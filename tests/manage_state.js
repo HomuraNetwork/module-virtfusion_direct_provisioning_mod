@@ -69,20 +69,25 @@ assert.equal(fields['[data-vf-set-primary]'].hidden, true);
 console.log('Admin primary selection: ok');
 
 const ipv6Refresh = vm.runInNewContext('(function (current, state) {' + source.slice(
-    source.indexOf("current.querySelectorAll('[data-vf-ipv6-option]')"), source.indexOf('if (ipv6Action) {')
+    source.indexOf('var ipv6Available ='), source.indexOf('if (ipv6Action) {')
 ) + '})');
 const toggle = {checked: false, defaultChecked: true, disabled: false};
 const marker = {};
 const option = {querySelector: key => key.includes('toggle') ? toggle : marker};
-const poll = (ipv6Enabled, ipv6Manageable) => ipv6Refresh({querySelectorAll: () => [option]},
-    {network: {ipv6Enabled, ipv6Manageable}});
+const unavailable = {hidden: false};
+const poll = (ipv6Enabled, ipv6Available) => ipv6Refresh({
+    querySelectorAll: selector => selector.includes('unavailable') ? [unavailable] : [option]
+}, {network: {ipv6Enabled, ipv6Available}});
 poll(true, true);
 assert.equal(toggle.checked, false, 'Polling must preserve an unchecked installation choice');
 assert.equal(marker.disabled, false);
+assert.equal(unavailable.hidden, true);
 poll(false, false);
 assert.equal(toggle.disabled, true);
 assert.equal(marker.disabled, true);
+assert.equal(unavailable.hidden, false);
 poll(true, true);
 assert.equal(toggle.checked, true);
 assert.equal(toggle.disabled, false);
+assert.equal(unavailable.hidden, true);
 console.log('IPv6 selection during polling: ok');

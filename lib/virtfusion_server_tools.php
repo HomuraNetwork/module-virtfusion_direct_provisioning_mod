@@ -4,28 +4,46 @@ trait VirtfusionModServerTools
 {
     private function firewallSummary($server)
     {
-        if (!is_bool($server->firewallUser ?? null)) {
-            return '';
+        $parts = [];
+        if (is_bool($server->firewallUser ?? null)) {
+            $parts[] = Language::_(
+                'VirtfusionDirectProvisioningMod.firewall.owner_summary',
+                true,
+                $this->firewallOwnerStatus($server->firewallUser)
+            );
         }
-        $parts = [Language::_('VirtfusionDirectProvisioningMod.firewall.owner', true) . ' '
-            . $this->firewallStatus($server->firewallUser)];
         foreach (['interfaces' => 'primary', 'secondaryInterfaces' => 'secondary'] as $group => $role) {
             foreach ($server->network->{$group} ?? [] as $nic) {
                 if (is_bool($nic->firewallEnabled ?? null)) {
-                    $parts[] = Language::_('VirtfusionDirectProvisioningMod.firewall.' . $role, true)
-                        . ' ' . $this->firewallStatus($nic->firewallEnabled)
-                        . (!empty($nic->firewallPending)
-                            ? ' · ' . Language::_('VirtfusionDirectProvisioningMod.firewall.pending', true) : '');
+                    $label = Language::_(
+                        'VirtfusionDirectProvisioningMod.firewall.interface_summary',
+                        true,
+                        Language::_('VirtfusionDirectProvisioningMod.firewall.' . $role, true),
+                        $this->firewallStatus($nic->firewallEnabled)
+                    );
+                    if (!empty($nic->firewallPending)) {
+                        $label .= ' · ' . Language::_(
+                            'VirtfusionDirectProvisioningMod.firewall.pending',
+                            true
+                        );
+                    }
+                    $parts[] = $label;
                 }
             }
         }
-        return implode(' / ', $parts);
+        return implode(' · ', $parts);
     }
 
     private function firewallStatus($enabled)
     {
-        return Language::_($enabled ? 'VirtfusionDirectProvisioningMod.firewall.on'
-            : 'VirtfusionDirectProvisioningMod.firewall.off', true);
+        return Language::_($enabled ? 'VirtfusionDirectProvisioningMod.firewall.enabled'
+            : 'VirtfusionDirectProvisioningMod.firewall.disabled', true);
+    }
+
+    private function firewallOwnerStatus($allowed)
+    {
+        return Language::_($allowed ? 'VirtfusionDirectProvisioningMod.firewall.allowed'
+            : 'VirtfusionDirectProvisioningMod.firewall.not_allowed', true);
     }
 
     private function toolsContext($package, $service)

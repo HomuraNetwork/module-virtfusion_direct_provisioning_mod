@@ -3,7 +3,7 @@ $vf_current_hostname = trim((string) ($server_info->hostname ?? ''));
 $vf_ssh_keys = $server_info->ssh_keys ?? [];
 $vf_requires_key_import = empty($vf_ssh_keys);
 $vf_ipv6_enabled = !empty($server_info->ipv6_enabled);
-$vf_ipv6_manageable = !empty($server_info->ipv6_manageable);
+$vf_ipv6_available = !empty($server_info->ipv6_available);
 ?>
 <style>
 .vf-auth-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
@@ -45,8 +45,8 @@ $vf_ipv6_manageable = !empty($server_info->ipv6_manageable);
                     data-vf-hostname
                 >
             </div>
-            <div data-vf-ipv6-option <?php echo $vf_ipv6_manageable ? '' : 'hidden'; ?>>
-            <input type="hidden" name="ipv6_choice" value="1" data-vf-ipv6-choice <?php echo $vf_ipv6_manageable ? '' : 'disabled'; ?>>
+            <div data-vf-ipv6-option <?php echo $vf_ipv6_available ? '' : 'hidden'; ?>>
+            <input type="hidden" name="ipv6_choice" value="1" data-vf-ipv6-choice <?php echo $vf_ipv6_available ? '' : 'disabled'; ?>>
             <label class="vf-ipv6-option mb-0" for="<?php echo $vf_os_prefix; ?>Ipv6">
                 <span class="vf-ipv6-control">
                     <input
@@ -56,7 +56,7 @@ $vf_ipv6_manageable = !empty($server_info->ipv6_manageable);
                         name="ipv6"
                         value="1"
                         data-vf-ipv6-toggle
-                        <?php echo $vf_ipv6_manageable ? ($vf_ipv6_enabled ? 'checked' : '') : 'disabled'; ?>
+                        <?php echo $vf_ipv6_available ? ($vf_ipv6_enabled ? 'checked' : '') : 'disabled'; ?>
                     >
                 </span>
                 <span class="vf-ipv6-copy">
@@ -64,6 +64,9 @@ $vf_ipv6_manageable = !empty($server_info->ipv6_manageable);
                     <span data-vf-ipv6-help class="small text-muted"><?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_build_help'); ?></span>
                 </span>
             </label>
+            </div>
+            <div class="small text-muted mt-2" data-vf-ipv6-unavailable <?php echo $vf_ipv6_available ? 'hidden' : ''; ?>>
+                <?php $this->_('VirtfusionDirectProvisioningMod.tabManage.ipv6_not_available_help'); ?>
             </div>
         </div>
     </fieldset>

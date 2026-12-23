@@ -1761,7 +1761,7 @@ assertSameValue(
         && strpos($os_build_options_template, 'data-vf-ssh-empty') !== false
         && strpos($os_build_options_template, 'data-vf-ssh-import-toggle') !== false
         && strpos($os_build_options_template, 'data-vf-ipv6-toggle') !== false
-        && strpos($os_build_options_template, '$vf_ipv6_manageable') !== false
+        && strpos($os_build_options_template, '$vf_ipv6_available') !== false
         && strpos($os_build_options_template, '.vf-ipv6-option .form-check-input { position: static;') !== false
         && strpos($os_build_options_template, 'class="vf-ipv6-control"') !== false
         && strpos($os_build_options_template, 'class="vf-ipv6-copy"') !== false
@@ -1769,6 +1769,8 @@ assertSameValue(
         && strpos($os_build_options_template, 'network_settings') !== false
         && strpos($os_build_options_template, 'checked disabled') === false
         && strpos($os_build_options_template, 'data-vf-ipv6-choice') !== false
+        && strpos($os_build_options_template, 'data-vf-ipv6-unavailable') !== false
+        && strpos($os_build_options_template, 'ipv6_not_available_help') !== false
         && strpos($os_build_options_template, 'publicKey') === false
         && strpos($os_build_options_template, '#<?php echo (int) $vf_ssh_key->id; ?>') === false
         && preg_match('/name="ssh_key_ids\[\]"[^>]*checked/s', $os_build_options_template) === 0
@@ -1793,8 +1795,8 @@ assertSameValue(
         && strpos($network_template, "'ipv6_blocks'") !== false
         && strpos($network_template, 'ipv6_available_blocks') !== false
         && strpos($network_template, 'data-vf-ipv6-choice-open') !== false
-        && strpos($network_template, '$vf_ipv6_manageable') !== false
-        && strpos($manage_ajax_template, 'state.network.ipv6Manageable') !== false
+        && strpos($network_template, '$vf_ipv6_available') !== false
+        && strpos($manage_ajax_template, 'state.network.ipv6Available') !== false
         && strpos($network_template, 'virtfusionOsInstallers') !== false
         && strpos($network_template, 'port_speed_inbound') !== false
         && strpos($network_template, 'port_speed_outbound') !== false
