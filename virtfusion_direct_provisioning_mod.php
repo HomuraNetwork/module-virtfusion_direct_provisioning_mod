@@ -1,5 +1,9 @@
 <?php
 
+require_once __DIR__ . '/lib/virtfusion_lifecycle.php';
+require_once __DIR__ . '/lib/virtfusion_network.php';
+require_once __DIR__ . '/lib/virtfusion_server_tools.php';
+
 /**
  * VirtFusion Direct Provisioning Module
  *
@@ -7,11 +11,18 @@
  */
 class VirtfusionDirectProvisioningMod extends Module
 {
+    use VirtfusionModLifecycle, VirtfusionModNetwork, VirtfusionModServerTools;
+
     private const OFFICIAL_MODULE_CLASS = 'virtfusion_direct_provisioning';
     private const MOD_MODULE_CLASS = 'virtfusion_direct_provisioning_mod';
     private const NETWORK_SPEED_OPTION = 'networkSpeed';
     private const ADDITIONAL_IPV4_OPTION = 'additionalIpv4';
     private const ADDITIONAL_TRAFFIC_OPTION = 'additionalTraffic';
+    private const OFFICIAL_OPTIONS = [
+        self::ADDITIONAL_IPV4_OPTION => 'additional_num_ips',
+        self::ADDITIONAL_TRAFFIC_OPTION => 'additional_bandwidth',
+        'hypervisorId' => 'dynamic_hypervisor_group_id'
+    ];
     private const BACKUP_PLAN_OPTION = 'backupPlanId';
     private const CPU_THROTTLE_OPTION = 'cpuThrottle';
     private const TRAFFIC_BLOCK_PRODUCT_TYPE = 'traffic_block';
@@ -19,7 +30,6 @@ class VirtfusionDirectProvisioningMod extends Module
     private const RESOURCE_CHANGE_OPERATION_FIELD = 'vf_resource_change_operation';
     private const PRIMARY_IPV4_FIELD = 'virtfusion_primary_ipv4';
     private const SECONDARY_IPV4_FIELD = 'virtfusion_secondary_ipv4';
-    private const IPV6_AVAILABLE_FIELD = 'virtfusion_ipv6_available';
     private const BUILD_STATE_FIELD = 'virtfusion_build_state';
     private const LEGACY_NETWORK_FIELDS = [
         'virtfusion_ip',
@@ -43,7 +53,7 @@ class VirtfusionDirectProvisioningMod extends Module
         $this->loadConfig(dirname(__FILE__) . DS . 'config.json');
     }
 
-    private function getApi($api_token, $hostname, $allow_insecure_tls = false)
+    private function getApi($api_token, $hostname, $allow_insecure_tls = false, $debug = false)
     {
         Loader::load(dirname(__FILE__) . DS . 'apis' . DS . 'virtfusion_api.php');
 
@@ -52,14 +62,11 @@ class VirtfusionDirectProvisioningMod extends Module
             $hostname,
             443,
             !$this->boolValue($allow_insecure_tls),
-            function ($method, $command, $response) use ($hostname) {
-                $this->log(
-                    $hostname . '| HTTP 422 ' . strtoupper((string) $method) . ' /api/v1/' . ltrim($command, '/'),
-                    (string) $response,
-                    'output',
-                    false
-                );
-            }
+            $this->boolValue($debug) ? function ($method, $command, $response) use ($hostname) {
+                // Never log a response, request path, credentials or validation text.
+                $this->log($hostname . '| HTTP 422 ' . strtoupper((string) $method),
+                    $this->validationSummary($response), 'output', false);
+            } : null
         );
     }
 
@@ -68,8 +75,25 @@ class VirtfusionDirectProvisioningMod extends Module
         return $this->getApi(
             $row->meta->api_token,
             $row->meta->hostname,
-            $row->meta->allow_insecure_tls ?? false
+            $row->meta->allow_insecure_tls ?? false,
+            $row->meta->debug ?? false
         );
+    }
+
+    private function validationSummary($response)
+    {
+        $errors = json_decode((string) $response, true)['errors'] ?? [];
+        $known = ['ipv6', 'operatingSystemId', 'hostname', 'name', 'sshKeys', 'cpuCores',
+            'memory', 'traffic', 'storage', 'packageId', 'ipv4', 'quantity', 'ids',
+            'protocol', 'direction', 'action', 'ipType', 'priority', 'enabled', 'locked', 'note', 'rulesetId',
+            'sourcePort', 'destinationPort', 'sourceAddress', 'destinationAddress', 'rateLimit', 'icmp',
+            'user', 'sendMail', 'percent', 'sizeGb', 'trafficCountDirection'];
+        return 'Validation fields: ' . implode(', ', array_intersect($known, array_keys((array) $errors)));
+    }
+
+    private function httpSummary($request)
+    {
+        return 'HTTP ' . (int) ($request['info']['http_code'] ?? 0);
     }
 
     protected function getServerApiFromRow($row)
@@ -114,20 +138,25 @@ class VirtfusionDirectProvisioningMod extends Module
             : null;
     }
 
-    private function formatTrafficBlockSize($amount)
+    private function formatTrafficBlockSize($amount, $bytes_per_gb = null)
     {
-        $amount = (int) $amount;
-        if ($amount < 1024) {
-            return $amount . ' GB';
-        }
+        return (int) $amount . ($bytes_per_gb === 1073741824 ? ' GiB' : ' GB');
+    }
 
-        $terabytes = rtrim(rtrim(number_format($amount / 1024, 3, '.', ''), '0'), '.');
-        return $terabytes . ' TB';
+    // Resolve names only at the module boundary. Blesta retains option IDs, prices and quantities.
+    private function serverOptions(array $options)
+    {
+        foreach (self::OFFICIAL_OPTIONS as $name => $legacy) {
+            if ((!isset($options[$name]) || $options[$name] === '') && isset($options[$legacy])) {
+                $options[$name] = $options[$legacy];
+            }
+        }
+        return $options;
     }
 
     private function getIpv4Quantity($package, array $config_options = [])
     {
-        $default = (int) $package->meta->default_ipv4;
+        $default = (int) ($package->meta->default_ipv4 ?? 1);
         if (isset($config_options['ipv4']) && $config_options['ipv4'] !== '') {
             return (int) $config_options['ipv4'];
         }
@@ -343,37 +372,6 @@ class VirtfusionDirectProvisioningMod extends Module
         )));
     }
 
-    private function orderIpv4Addresses(array $addresses, $preferred_main = null)
-    {
-        $addresses = array_values(array_unique(array_filter(array_map('trim', $addresses), function ($address) {
-            return $address !== '';
-        })));
-        $preferred_main = trim((string) $preferred_main);
-
-        if ($preferred_main === '' || !in_array($preferred_main, $addresses, true)) {
-            $preferred_main = $addresses[0] ?? '';
-            foreach ($addresses as $address) {
-                $packed_address = @inet_pton($address);
-                $packed_main = @inet_pton($preferred_main);
-                if ($packed_address !== false && $packed_main !== false
-                    && strcmp($packed_address, $packed_main) < 0) {
-                    $preferred_main = $address;
-                }
-            }
-        }
-
-        if ($preferred_main === '') {
-            return [];
-        }
-
-        return array_merge(
-            [$preferred_main],
-            array_values(array_filter($addresses, function ($address) use ($preferred_main) {
-                return $address !== $preferred_main;
-            }))
-        );
-    }
-
     private function ipv4AddressGroups($service_fields, $package)
     {
         $addresses = $this->ipv4Addresses($service_fields);
@@ -393,7 +391,8 @@ class VirtfusionDirectProvisioningMod extends Module
             self::LEGACY_NETWORK_FIELDS,
             ['virtfusion_build_status', 'virtfusion_restart_required', 'virtfusion_restart_required_at']
         );
-        $has_legacy_fields = false;
+        $service_fields = $this->serviceFieldsToObject($service->fields ?? []);
+        $has_legacy_fields = !isset($service_fields->virtfusion_server_id) && isset($service_fields->server_id);
         foreach (($service->fields ?? []) as $field) {
             if (in_array($field->key ?? null, $legacy_keys, true)) {
                 $has_legacy_fields = true;
@@ -405,9 +404,9 @@ class VirtfusionDirectProvisioningMod extends Module
             return null;
         }
 
-        $service_fields = $this->normalizeLegacyServiceFields($this->serviceFieldsToObject($service->fields ?? []));
+        $service_fields = $this->normalizeLegacyServiceFields($service_fields);
         $overrides = [];
-        foreach ([self::PRIMARY_IPV4_FIELD, self::SECONDARY_IPV4_FIELD, self::BUILD_STATE_FIELD] as $field) {
+        foreach (['virtfusion_server_id', self::PRIMARY_IPV4_FIELD, self::SECONDARY_IPV4_FIELD, self::BUILD_STATE_FIELD] as $field) {
             if (isset($service_fields->{$field})) {
                 $overrides[$field] = $service_fields->{$field};
             }
@@ -455,7 +454,7 @@ class VirtfusionDirectProvisioningMod extends Module
     private function apiErrorMessage($request)
     {
         if (!empty($request['error'])) {
-            return 'VirtFusion API connection failed: ' . $request['error'];
+            return 'VirtFusion API connection failed.';
         }
 
         $status_code = (int) ($request['info']['http_code'] ?? 0);
@@ -471,6 +470,10 @@ class VirtfusionDirectProvisioningMod extends Module
             return false;
         }
 
+        // VF 8 names validation fields. Avoid matches in an unrelated error message.
+        if (is_array($decoded['errors'] ?? null) && !array_is_list($decoded['errors'])) {
+            return array_key_exists($field, $decoded['errors']);
+        }
         $contains = function ($value) use (&$contains, $field) {
             if (!is_array($value)) {
                 return is_scalar($value) && stripos((string) $value, $field) !== false;
@@ -484,7 +487,7 @@ class VirtfusionDirectProvisioningMod extends Module
             return false;
         };
 
-        return $contains($decoded);
+        return $contains($decoded['errors'] ?? []);
     }
 
     protected function serviceOperationState($service_id, $field)
@@ -495,13 +498,17 @@ class VirtfusionDirectProvisioningMod extends Module
 
         Loader::loadModels($this, ['Services']);
         $service = $this->Services->get((int) $service_id);
-        foreach (($service->fields ?? []) as $service_field) {
+        // null means absent. An unreadable record must never authorize a new submission.
+        if (!is_array($service->fields ?? null)) {
+            return false;
+        }
+        foreach ($service->fields as $service_field) {
             if (($service_field->key ?? null) !== $field) {
                 continue;
             }
 
             $state = json_decode((string) $service_field->value, true);
-            return is_array($state) ? $state : null;
+            return is_array($state) && $state ? $state : false;
         }
 
         return null;
@@ -556,7 +563,7 @@ class VirtfusionDirectProvisioningMod extends Module
     {
         $this->log(
             ($row->meta->hostname ?? 'VirtFusion') . '| ' . $action,
-            $exception->getMessage(),
+            get_class($exception),
             'output',
             false
         );
@@ -571,8 +578,8 @@ class VirtfusionDirectProvisioningMod extends Module
     {
         $request = $server_api->getTrafficBlocks($server_id);
         $this->log(
-            $this->getModuleRow()->meta->hostname . '| traffic blocks availability',
-            serialize($request),
+            ($this->getModuleRow()->meta->hostname ?? 'VirtFusion') . '| traffic blocks availability',
+            $this->httpSummary($request),
             'output',
             $this->apiRequestSucceeded($request, [200])
         );
@@ -586,7 +593,10 @@ class VirtfusionDirectProvisioningMod extends Module
 
         $data = json_decode($request['response']);
         $period = $data->data->available->current ?? null;
-        if (!$period || !isset($period->month, $period->start, $period->end)) {
+        $assigned = $this->assignedTrafficBlocks($data);
+        $start = $this->serviceExtraUtcExpiry($period->start ?? null);
+        $end = $this->serviceExtraUtcExpiry($period->end ?? null);
+        if ($assigned === null || (int) ($period->month ?? 0) < 1 || !$start || !$end || $start > $end) {
             $this->Input->setErrors([
                 'traffic_block' => [
                     'period' => Language::_('VirtfusionDirectProvisioningMod.!error.traffic_block.period', true)
@@ -599,16 +609,52 @@ class VirtfusionDirectProvisioningMod extends Module
             'month' => (int) $period->month,
             'starts_at' => (string) $period->start,
             'ends_at' => (string) $period->end,
-            'assigned' => (array) ($data->data->assigned ?? [])
+            'assigned' => $assigned
         ];
     }
 
-    private function getServiceExtraParentReference($server_api, $server_id, $fallback = null)
+    private function blockUnit($server_api, $server_id, array $period, $server = null)
     {
-        $request = $server_api->get($server_id, true);
+        $request = $server_api->getTraffic($server_id);
+        $stats = $this->apiRequestSucceeded($request, [200])
+            ? (json_decode((string) ($request['response'] ?? ''))->data ?? null) : null;
+        $unit = $this->trafficBytesPerGb($stats->trafficBytesPerGb ?? null);
+        $limit = null;
+        foreach (($stats->monthly ?? []) as $month) {
+            if ((int) ($month->month ?? -1) === $period['month']) {
+                $limit = $month->limit ?? null;
+                break;
+            }
+        }
+        if (!$server && (!$unit || $limit === null)) {
+            $response = $server_api->get($server_id);
+            if ($this->apiRequestSucceeded($response, [200])) {
+                $server = json_decode((string) ($response['response'] ?? ''))->data ?? null;
+            }
+        }
+        $unit ??= $this->trafficBytesPerGb($server->traffic->bytesPerGb ?? null);
+        $limit ??= $server->traffic->public->currentPeriod->limit ?? $server->settings->resources->traffic ?? null;
+        if (is_numeric($limit) && (int) $limit === 0) {
+            $this->Input->setErrors(['traffic_block' => ['amount' => Language::_(
+                'VirtfusionDirectProvisioningMod.!error.traffic_block.unlimited', true
+            )]]);
+            return null;
+        }
+        if (!$unit || !is_numeric($limit) || $limit < 0) {
+            $this->Input->setErrors(['traffic_block' => ['period' => Language::_(
+                'VirtfusionDirectProvisioningMod.!error.traffic_block.period', true
+            )]]);
+            return null;
+        }
+        return $unit;
+    }
+
+    private function getServiceExtraParentReference($server_api, $server_id, $fallback = null, &$server = null)
+    {
+        $request = $server_api->get($server_id);
         $success = $this->apiRequestSucceeded($request, [200]);
         $this->log(
-            $this->getModuleRow()->meta->hostname . '| service extra server reference',
+            ($this->getModuleRow()->meta->hostname ?? 'VirtFusion') . '| service extra server reference',
             'HTTP ' . (int) ($request['info']['http_code'] ?? 0),
             'output',
             $success
@@ -616,6 +662,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
         if ($success) {
             $data = json_decode($request['response']);
+            $server = $data->data ?? null;
             $uuid = trim((string) ($data->data->uuid ?? ''));
             if (preg_match(
                 '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i',
@@ -690,6 +737,7 @@ class VirtfusionDirectProvisioningMod extends Module
         $values = [
             'virtfusion_parent_server_id' => (int) $server_id,
             'virtfusion_traffic_block_gb' => (int) $amount,
+            'virtfusion_traffic_block_unit' => $operation['bytes_per_gb'] ?? null,
             'virtfusion_traffic_block_month' => $month,
             'virtfusion_traffic_block_start' => $starts_at,
             'virtfusion_traffic_block_end' => $ends_at,
@@ -704,6 +752,34 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         return $meta;
+    }
+
+    private function assignedTrafficBlocks($data)
+    {
+        $blocks = $data->data->assigned ?? null;
+        if (!is_array($blocks)) {
+            return null;
+        }
+        foreach ($blocks as $block) {
+            if ((int) ($block->id ?? 0) < 1 || !isset($block->month, $block->traffic)) {
+                return null;
+            }
+        }
+        return $blocks;
+    }
+
+    private function sameTrafficPeriod(array $operation, array $period)
+    {
+        if ((int) $operation['month'] !== (int) $period['month']) {
+            return false;
+        }
+        foreach (['starts_at', 'ends_at'] as $key) {
+            $time = $this->serviceExtraUtcExpiry($operation[$key] ?? null);
+            if (!$time || $time !== $this->serviceExtraUtcExpiry($period[$key] ?? null)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private function findNewTrafficBlocks(array $before_ids, array $after, $month, $amount)
@@ -754,6 +830,26 @@ class VirtfusionDirectProvisioningMod extends Module
             $block_id,
             $operation
         );
+    }
+
+    private function validBlockOperation($operation, $service_id, $row_id)
+    {
+        return is_array($operation) && isset($operation['status'], $operation['starts_at'], $operation['ends_at'])
+            && (int) ($operation['service_id'] ?? 0) === (int) $service_id
+            && (int) ($operation['module_row_id'] ?? 0) === (int) $row_id
+            && (int) ($operation['server_id'] ?? 0) > 0 && (int) ($operation['month'] ?? 0) > 0
+            && (int) ($operation['amount'] ?? 0) > 0 && is_array($operation['before_ids'] ?? null)
+            && is_string($operation['starts_at']) && is_string($operation['ends_at'])
+            && $this->serviceExtraUtcExpiry($operation['starts_at']) !== null
+            && $this->serviceExtraUtcExpiry($operation['ends_at']) !== null;
+    }
+
+    private function trafficBlockError($code)
+    {
+        $this->Input->setErrors(['traffic_block' => [$code => Language::_(
+            'VirtfusionDirectProvisioningMod.!error.traffic_block.' . $code, true
+        )]]);
+        return null;
     }
 
     private function provisionTrafficBlock($package, array $vars, $parent_service)
@@ -839,76 +935,56 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         try {
+            $operation = $this->serviceOperationState($service_id, self::TRAFFIC_BLOCK_OPERATION_FIELD);
+            if ($operation !== null) {
+                if (!$this->validBlockOperation($operation, $service_id, $row->id)
+                    || (int) $operation['server_id'] !== (int) $server_id
+                    || (int) $operation['amount'] !== (int) $amount) {
+                    return $this->trafficBlockError('conflict');
+                }
+
+                // Repeat local activation without consulting a new period or a potentially offline panel.
+                if ($operation['status'] === 'completed') {
+                    if (!$this->syncTrafficBlockServiceEnd($service_id, $operation['ends_at'])) {
+                        return;
+                    }
+                    return $this->completedTrafficBlockMeta($operation, $operation['block_id'] ?? null);
+                }
+                if (!in_array($operation['status'], ['retry_confirmed', 'rejected'], true)) {
+                    return $this->trafficBlockError('unknown');
+                }
+            }
+
             $server_api = $this->getServerApiFromRow($row);
             $period = $this->getTrafficBlockPeriod($server_api, $server_id);
             if (!$period) {
                 return;
             }
-
-            $operation = $this->serviceOperationState($service_id, self::TRAFFIC_BLOCK_OPERATION_FIELD);
-            if ($operation) {
-                if ((int) ($operation['module_row_id'] ?? 0) !== (int) $row->id
-                    || (int) ($operation['server_id'] ?? 0) !== (int) $server_id
-                    || (int) ($operation['amount'] ?? 0) !== (int) $amount) {
-                    $this->Input->setErrors([
-                        'traffic_block' => [
-                            'conflict' => Language::_('VirtfusionDirectProvisioningMod.!error.traffic_block.conflict', true)
-                        ]
-                    ]);
-                    return;
-                }
-
-                if (!$this->syncTrafficBlockServiceEnd($service_id, $operation['ends_at'] ?? null)) {
-                    return;
-                }
-
-                if (($operation['status'] ?? null) === 'completed') {
-                    return $this->completedTrafficBlockMeta($operation, $operation['block_id'] ?? null);
-                }
-
-                $matches = $this->findNewTrafficBlocks(
-                    $operation['before_ids'] ?? [],
-                    $period['assigned'],
-                    $operation['month'],
-                    $operation['amount']
-                );
-                if (count($matches) === 1) {
-                    return $this->completedTrafficBlockMeta($operation, $matches[0]->id);
-                }
-
-                if (($operation['status'] ?? null) === 'retry_confirmed'
-                    && (int) $operation['month'] === (int) $period['month']) {
-                    $operation['before_ids'] = $this->trafficBlockIds($period['assigned']);
-                    $operation['status'] = 'submitting';
-                    $operation['updated_at'] = date('c');
-                    if (!$this->persistServiceOperationState(
-                        $service_id,
-                        self::TRAFFIC_BLOCK_OPERATION_FIELD,
-                        $operation
-                    )) {
-                        return;
-                    }
-                } else {
-                    $operation['status'] = 'provisioning_unknown';
-                    $operation['updated_at'] = date('c');
-                    $this->persistServiceOperationState(
-                        $service_id,
-                        self::TRAFFIC_BLOCK_OPERATION_FIELD,
-                        $operation
-                    );
-                    $this->Input->setErrors([
-                        'traffic_block' => [
-                            'unknown' => Language::_('VirtfusionDirectProvisioningMod.!error.traffic_block.unknown', true)
-                        ]
-                    ]);
-                    return;
-                }
+            if ($operation && !$this->sameTrafficPeriod($operation, $period)) {
+                return $this->trafficBlockError('period_changed');
             }
-
-            if (!$operation) {
-                if (!$this->syncTrafficBlockServiceEnd($service_id, $period['ends_at'])) {
+            if (($operation['status'] ?? '') === 'retry_confirmed'
+                && $this->findNewTrafficBlocks(
+                    $operation['before_ids'], $period['assigned'], $operation['month'], $operation['amount']
+                )) {
+                // A delayed assignment appeared between staff verification and the actual retry.
+                $operation['status'] = 'provisioning_unknown';
+                if (!$this->persistServiceOperationState($service_id, self::TRAFFIC_BLOCK_OPERATION_FIELD, $operation)) {
                     return;
                 }
+                return $this->trafficBlockError('unknown');
+            }
+            $unit = $this->blockUnit($server_api, $server_id, $period);
+            if (!$unit) {
+                return;
+            }
+            if (isset($operation['bytes_per_gb']) && $unit !== (int) $operation['bytes_per_gb']) {
+                return $this->trafficBlockError('conflict');
+            }
+            if (!$this->syncTrafficBlockServiceEnd($service_id, $period['ends_at'])) {
+                return;
+            }
+            if (!$operation) {
                 $operation = [
                     'operation_key' => hash('sha256', implode(':', [
                         $service_id,
@@ -924,73 +1000,48 @@ class VirtfusionDirectProvisioningMod extends Module
                     'month' => (int) $period['month'],
                     'starts_at' => $period['starts_at'],
                     'ends_at' => $period['ends_at'],
-                    'before_ids' => $this->trafficBlockIds($period['assigned']),
-                    'status' => 'submitting',
-                    'created_at' => date('c'),
-                    'updated_at' => date('c')
+                    'created_at' => date('c')
                 ];
-                if (!$this->persistServiceOperationState(
-                    $service_id,
-                    self::TRAFFIC_BLOCK_OPERATION_FIELD,
-                    $operation
-                )) {
+            }
+            $operation['bytes_per_gb'] = $unit;
+            $operation['before_ids'] = $this->trafficBlockIds($period['assigned']);
+            $operation['status'] = 'submitting';
+            $operation['updated_at'] = date('c');
+            if (!$this->persistServiceOperationState($service_id, self::TRAFFIC_BLOCK_OPERATION_FIELD, $operation)) {
+                return;
+            }
+
+            try {
+                $request = $server_api->addTrafficBlock($server_id, $period['month'], $amount);
+            } catch (\Throwable $e) {
+                $request = [];
+            }
+            $http = (int) ($request['info']['http_code'] ?? 0);
+            $success = $http === 201;
+            $this->log($row->meta->hostname . '| add traffic block', $this->httpSummary($request), 'output', $success);
+
+            // VF 8 applies on 201 with no body. A later list cannot prove ownership of an equal-sized block.
+            if (!$success) {
+                $rejected = in_array($http, [401, 404, 422, 429], true);
+                $operation['status'] = $rejected ? 'rejected' : 'provisioning_unknown';
+                $operation['updated_at'] = date('c');
+                if (!$this->persistServiceOperationState($service_id, self::TRAFFIC_BLOCK_OPERATION_FIELD, $operation)) {
                     return;
                 }
-            }
-
-            $request = $server_api->addTrafficBlock($server_id, $period['month'], $amount);
-            $success = $this->apiRequestSucceeded($request, [201]);
-            $this->log($row->meta->hostname . '| add traffic block', serialize($request), 'output', $success);
-
-            $block_id = null;
-            $response_data = json_decode((string) ($request['response'] ?? ''));
-            if (isset($response_data->data->id)) {
-                $block_id = $response_data->data->id;
-            } elseif (isset($response_data->id)) {
-                $block_id = $response_data->id;
-            }
-
-            $after_request = $server_api->getTrafficBlocks($server_id);
-            if ($this->apiRequestSucceeded($after_request, [200])) {
-                $after_data = json_decode((string) $after_request['response']);
-                $matches = $this->findNewTrafficBlocks(
-                    $operation['before_ids'],
-                    (array) ($after_data->data->assigned ?? []),
-                    $operation['month'],
-                    $operation['amount']
-                );
-                if (count($matches) === 1) {
-                    $block_id = $matches[0]->id;
-                    $success = true;
+                if ($rejected) {
+                    $this->Input->setErrors(['api' => ['response' => $this->apiErrorMessage($request)]]);
+                    return;
                 }
+                return $this->trafficBlockError('unknown');
             }
 
-            if (!$success) {
-                $operation['status'] = 'provisioning_unknown';
-                $operation['updated_at'] = date('c');
-                $this->persistServiceOperationState(
-                    $service_id,
-                    self::TRAFFIC_BLOCK_OPERATION_FIELD,
-                    $operation
-                );
-                $this->Input->setErrors([
-                    'traffic_block' => [
-                        'unknown' => Language::_('VirtfusionDirectProvisioningMod.!error.traffic_block.unknown', true)
-                    ]
-                ]);
-                return;
+            $response = json_decode((string) ($request['response'] ?? ''));
+            $operation['block_id'] = $response->data->id ?? $response->id ?? null;
+            $operation['status'] = 'completed';
+            $operation['updated_at'] = date('c');
+            if ($this->persistServiceOperationState($service_id, self::TRAFFIC_BLOCK_OPERATION_FIELD, $operation)) {
+                return $this->completedTrafficBlockMeta($operation, $operation['block_id']);
             }
-
-            $meta = $this->completedTrafficBlockMeta($operation, $block_id);
-            $completed_state = json_decode(end($meta)['value'] ?? '', true);
-            if (!$completed_state || !$this->persistServiceOperationState(
-                $service_id,
-                self::TRAFFIC_BLOCK_OPERATION_FIELD,
-                $completed_state
-            )) {
-                return;
-            }
-            return $meta;
         } finally {
             $this->releaseOperationLock($lock);
         }
@@ -1080,7 +1131,7 @@ class VirtfusionDirectProvisioningMod extends Module
             return;
         }
 
-        $row = $this->getModuleRow();
+        $row = $this->serviceRow($parent_service, $parent_package);
         if (!$row) {
             $this->Input->setErrors([
                 'module_row' => [
@@ -1091,13 +1142,16 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         $server_api = $this->getServerApiFromRow($row);
+        $server = null;
         $parent_reference = $this->getServiceExtraParentReference(
             $server_api,
             $fields->virtfusion_server_id,
-            $fields->virtfusion_public_label ?? null
+            $fields->virtfusion_public_label ?? null,
+            $server
         );
         $period = $this->getTrafficBlockPeriod($server_api, $fields->virtfusion_server_id);
-        if (!$period) {
+        $bytes_per_gb = $period ? $this->blockUnit($server_api, $fields->virtfusion_server_id, $period, $server) : null;
+        if (!$bytes_per_gb) {
             return;
         }
 
@@ -1125,7 +1179,7 @@ class VirtfusionDirectProvisioningMod extends Module
         );
 
         return [
-            'traffic_block' => $this->formatTrafficBlockSize($amount),
+            'traffic_block' => $this->formatTrafficBlockSize($amount, $bytes_per_gb),
             'valid_from' => $this->Date->cast($period['starts_at'], 'Y-m-d'),
             'valid_until' => $reset_date,
             '_service_extra' => [
@@ -1143,7 +1197,7 @@ class VirtfusionDirectProvisioningMod extends Module
     private function getPrimaryStorage($server_data)
     {
         foreach (($server_data->data->storage ?? []) as $storage) {
-            if (!empty($storage->primary)) {
+            if (!empty($storage->primary) && is_numeric($storage->capacity ?? null)) {
                 return (int) $storage->capacity;
             }
         }
@@ -1155,93 +1209,153 @@ class VirtfusionDirectProvisioningMod extends Module
         return null;
     }
 
-    private function selectCurrentTrafficMonth(array $monthly, $period_end = null)
+    private function selectCurrentTrafficMonth(array $monthly, $period_end = null, $now = null)
     {
-        $now = time();
-        $fallback = null;
+        $now ??= time();
+        $expected_end = $this->serviceExtraUtcExpiry($period_end);
+        $current = null;
         foreach ($monthly as $month) {
-            if ($period_end && isset($month->end) && (string) $month->end === (string) $period_end) {
+            $start = $this->serviceExtraUtcExpiry($month->start ?? null);
+            $end = $this->serviceExtraUtcExpiry($month->end ?? null);
+            if (!$start || !$end || strtotime($start) > $now || strtotime($end) < $now) {
+                continue;
+            }
+            if ($expected_end === $end) {
                 return $month;
             }
-
-            $start = isset($month->start) ? strtotime($month->start . ' UTC') : false;
-            $end = isset($month->end) ? strtotime($month->end . ' UTC') : false;
-            if ($start !== false && $end !== false && $start <= $now && $now <= $end) {
-                return $month;
-            }
-
-            if (!$fallback || $end > strtotime(($fallback->end ?? '') . ' UTC')) {
-                $fallback = $month;
-            }
+            $current = $month;
         }
-
-        return $fallback;
+        return $current;
     }
 
-    private function formatTrafficBytes($bytes)
+    private function trafficAllowance($base, $extra)
     {
-        if (!is_numeric($bytes)) {
+        if (!is_numeric($base) || $base < 0 || !is_numeric($extra) || $extra < 0) {
+            return null;
+        }
+        return (int) $base === 0 ? 0 : (int) $base + (int) $extra;
+    }
+
+    private function formatTrafficBytes($bytes, $bytes_per_gb = 1000000000)
+    {
+        if (!is_numeric($bytes) || $bytes < 0 || $this->trafficBytesPerGb($bytes_per_gb) === null) {
             return null;
         }
 
         $bytes = max(0, (float) $bytes);
-        if ($bytes >= 1000000000) {
-            return rtrim(rtrim(number_format($bytes / 1000000000, 2, '.', ''), '0'), '.') . ' GB';
-        }
-        if ($bytes >= 1000000) {
-            return rtrim(rtrim(number_format($bytes / 1000000, 2, '.', ''), '0'), '.') . ' MB';
-        }
-        if ($bytes >= 1000) {
-            return rtrim(rtrim(number_format($bytes / 1000, 2, '.', ''), '0'), '.') . ' KB';
+        $units = match ((int) $bytes_per_gb) {
+            1000000000 => [1000000000 => 'GB', 1000000 => 'MB', 1000 => 'KB'],
+            1073741824 => [1073741824 => 'GiB', 1048576 => 'MiB', 1024 => 'KiB'],
+            default => []
+        };
+        foreach ($units as $size => $unit) {
+            if ($bytes >= $size) {
+                return rtrim(rtrim(number_format($bytes / $size, 2, '.', ''), '0'), '.') . ' ' . $unit;
+            }
         }
 
         return (int) $bytes . ' B';
     }
 
+    private function trafficBytesPerGb($value)
+    {
+        return in_array($value, [1000000000, 1073741824, '1000000000', '1073741824'], true)
+            ? (int) $value : null;
+    }
+
+    private function applyTrafficStatistics($server_info, $statistics, $direction)
+    {
+        $server_info->traffic_bytes_per_gb = $this->trafficBytesPerGb($statistics->trafficBytesPerGb ?? null)
+            ?? $server_info->traffic_bytes_per_gb;
+        $month = $this->selectCurrentTrafficMonth(
+            (array) ($statistics->monthly ?? []),
+            $server_info->traffic_reset
+        );
+        if (!$month) {
+            return;
+        }
+
+        $server_info->traffic_server = $this->trafficAllowance($month->limit ?? $server_info->traffic_server, 0);
+        $server_info->traffic_reset = $this->serviceExtraUtcExpiry($month->end);
+        $server_info->traffic_blocks = is_array($month->blocks ?? null) ? 0 : null;
+        foreach ((array) ($month->blocks ?? []) as $block) {
+            if (!is_numeric($block->traffic ?? null) || $block->traffic < 0) {
+                $server_info->traffic_blocks = null;
+                break;
+            }
+            $server_info->traffic_blocks += (int) $block->traffic;
+        }
+        if ($server_info->traffic_server === 0) {
+            $server_info->traffic_total = 0;
+        } elseif ($server_info->traffic_blocks !== null) {
+            $server_info->traffic_total = $this->trafficAllowance(
+                $server_info->traffic_server, $server_info->traffic_blocks
+            );
+        }
+        $server_info->traffic = $server_info->traffic_total;
+        $bytes = static fn($value) => is_numeric($value) && $value >= 0 ? (float) $value : null;
+        $in = $bytes($month->rx ?? null);
+        $out = $bytes($month->tx ?? null);
+        $total = $bytes($month->total ?? null) ?? ($in !== null && $out !== null ? $in + $out : null);
+        $used = match ($direction) {
+            1 => $total,
+            2 => $in,
+            3 => $out,
+            default => null
+        };
+        $unit = $server_info->traffic_bytes_per_gb;
+        $server_info->traffic_in_display = $this->formatTrafficBytes($in, $unit);
+        $server_info->traffic_out_display = $this->formatTrafficBytes($out, $unit);
+        $server_info->traffic_sum_display = $this->formatTrafficBytes($total, $unit);
+        $server_info->traffic_used_display = $this->formatTrafficBytes($used, $unit);
+        $server_info->traffic_percent = $unit && $used !== null && $server_info->traffic_total > 0
+            ? min(100, round(100 * $used / ($server_info->traffic_total * $unit), 1))
+            : null;
+    }
+
+    private function trafficDisplay($server_info)
+    {
+        $unit = match ($server_info->traffic_bytes_per_gb ?? null) {
+            1000000000 => ' GB',
+            1073741824 => ' GiB',
+            default => null
+        };
+        $empty = '—';
+        $unlimited = Language::_('VirtfusionDirectProvisioningMod.service_info.unlimited', true);
+        $format_limit = static function ($amount) use ($unit, $empty, $unlimited) {
+            if (!is_numeric($amount) || $amount < 0) {
+                return $empty;
+            }
+            if ((int) $amount === 0) {
+                return $unlimited;
+            }
+            return $unit ? $amount . $unit : $empty;
+        };
+
+        return [
+            'used' => $server_info->traffic_used_display ?? $empty,
+            'limit' => $format_limit($server_info->traffic_total ?? null),
+            'percent' => $server_info->traffic_percent ?? null,
+            'in' => $server_info->traffic_in_display ?? $empty,
+            'out' => $server_info->traffic_out_display ?? $empty,
+            'sum' => $server_info->traffic_sum_display ?? $empty,
+            'server' => $format_limit($server_info->traffic_server ?? null),
+            'blocks' => isset($server_info->traffic_blocks) && $unit ? $server_info->traffic_blocks . $unit : $empty,
+            'reset' => !empty($server_info->traffic_reset)
+                ? $this->Date->cast($server_info->traffic_reset, 'M j, Y')
+                : $empty
+        ];
+    }
+
     private function getServiceConfigOptionValue($service, $option_name)
     {
+        $values = [];
         foreach (($service->options ?? []) as $option) {
-            if (($option->option_name ?? null) !== $option_name) {
-                continue;
-            }
-
-            return ($option->option_type ?? null) === 'quantity'
+            $values[$option->option_name ?? ''] = ($option->option_type ?? null) === 'quantity'
                 ? ($option->qty ?? null)
                 : ($option->value ?? $option->option_value ?? null);
         }
-
-        return null;
-    }
-
-    private function packageHasIpv6($package)
-    {
-        $configured = $this->packageMetaValue($package, 'ipv6');
-        if ($configured === null || $configured === '') {
-            return true;
-        }
-
-        return $this->boolValue($configured);
-    }
-
-    private function serviceHasIpv6($service_fields)
-    {
-        $configured = $service_fields->{self::IPV6_AVAILABLE_FIELD} ?? null;
-        if ($configured === null || $configured === '') {
-            return true;
-        }
-
-        return $this->boolValue($configured);
-    }
-
-    private function applyIpv6ServiceCapability($service_fields, $server_info)
-    {
-        if (!$server_info) {
-            return null;
-        }
-
-        $server_info->ipv6_manageable = $this->serviceHasIpv6($service_fields);
-        $server_info->ipv6_available = $server_info->ipv6_manageable;
-        return $server_info;
+        return $this->serverOptions($values)[$option_name] ?? null;
     }
 
     private function configOptionValuesEqual($left, $right)
@@ -1353,8 +1467,25 @@ class VirtfusionDirectProvisioningMod extends Module
         Loader::loadModels($this, ['ModuleManager']);
 
         $company_id = $module->company_id ?? Configure::get('Blesta.company_id');
-        $official_modules = $this->ModuleManager->getByClass(self::OFFICIAL_MODULE_CLASS, $company_id);
         $mod_modules = $this->ModuleManager->getByClass(self::MOD_MODULE_CLASS, $company_id);
+        if ($action === 'resume_fields') {
+            // Ownership already moved. Only the current Mod instance may resume this pass.
+            $id = (int) ($module->id ?? 0);
+            if ($id < 1 || !in_array($id, array_map('intval', array_column($mod_modules, 'id')), true)) {
+                return ['success' => false, 'message' => Language::_(
+                    'VirtfusionDirectProvisioningMod.sync.error.instance', true
+                )];
+            }
+            $failed = $this->migrateModuleServiceFieldSchema($id, 'mod');
+            return [
+                'success' => $failed === null,
+                'module_id' => $id,
+                'message' => $failed === null
+                    ? Language::_('VirtfusionDirectProvisioningMod.sync.success.resume_fields', true)
+                    : Language::_('VirtfusionDirectProvisioningMod.!error.service_fields.migration', true, $failed)
+            ];
+        }
+        $official_modules = $this->ModuleManager->getByClass(self::OFFICIAL_MODULE_CLASS, $company_id);
 
         if (count($official_modules) !== 1 || count($mod_modules) !== 1) {
             return [
@@ -1505,12 +1636,14 @@ class VirtfusionDirectProvisioningMod extends Module
             $services = $this->Services->getAll(
                 ['date_added' => 'DESC'],
                 true,
-                ['status' => 'all'],
+                ['status' => 'all', 'module_id' => $module_id],
                 ['services' => ['module_row_id' => $row->id]]
             );
 
             foreach ($services as $service) {
-                if (isset($migrated_services[$service->id])) {
+                if (isset($migrated_services[$service->id])
+                    || (int) ($service->module_row_id ?? 0) !== (int) $row->id
+                    || (int) ($service->package->module_id ?? 0) !== (int) $module_id) {
                     continue;
                 }
                 $migrated_services[$service->id] = true;
@@ -1606,6 +1739,7 @@ class VirtfusionDirectProvisioningMod extends Module
     {
         $public_label = null;
         $traffic_block_gb = null;
+        $block_unit = null;
 
         foreach ($service->fields as $field) {
             if ($field->key == 'virtfusion_hostname') {
@@ -1615,7 +1749,9 @@ class VirtfusionDirectProvisioningMod extends Module
             if ($field->key === 'virtfusion_public_label') {
                 $public_label = $field->value;
             }
-
+            if ($field->key === 'virtfusion_traffic_block_unit') {
+                $block_unit = $this->trafficBytesPerGb($field->value);
+            }
             if ($field->key === 'virtfusion_traffic_block_gb') {
                 $traffic_block_gb = $field->value;
             }
@@ -1625,7 +1761,7 @@ class VirtfusionDirectProvisioningMod extends Module
             return Language::_(
                 'VirtfusionDirectProvisioningMod.service_name.traffic_block',
                 true,
-                $this->formatTrafficBlockSize($traffic_block_gb)
+                $this->formatTrafficBlockSize($traffic_block_gb, $block_unit)
             );
         }
 
@@ -1651,7 +1787,7 @@ class VirtfusionDirectProvisioningMod extends Module
         Loader::loadHelpers($this, ['Form', 'Html', 'Widget']);
 
         $sync_result = null;
-        if (isset($vars['sync_action']) && in_array($vars['sync_action'], ['from_official', 'to_official'], true)) {
+        if (isset($vars['sync_action']) && in_array($vars['sync_action'], ['from_official', 'to_official', 'resume_fields'], true)) {
             $sync_result = $this->syncModuleOwnership($module, $vars['sync_action']);
             // Prevent AdminCompanyModules from persisting the sync action as module metadata.
             $vars = [];
@@ -1771,12 +1907,13 @@ class VirtfusionDirectProvisioningMod extends Module
             'hostname',
             'api_token',
             'admin_server_url',
-            'allow_insecure_tls'
+            'allow_insecure_tls',
+            'debug'
         ];
         $encrypted_fields = ['api_token'];
 
         // Set unset checkboxes
-        $checkbox_fields = ['allow_insecure_tls'];
+        $checkbox_fields = ['allow_insecure_tls', 'debug'];
 
         foreach ($checkbox_fields as $checkbox_field) {
             if (!isset($vars[$checkbox_field])) {
@@ -1824,12 +1961,13 @@ class VirtfusionDirectProvisioningMod extends Module
             'hostname',
             'api_token',
             'admin_server_url',
-            'allow_insecure_tls'
+            'allow_insecure_tls',
+            'debug'
         ];
         $encrypted_fields = ['api_token'];
 
         // Set unset checkboxes
-        $checkbox_fields = ['allow_insecure_tls'];
+        $checkbox_fields = ['allow_insecure_tls', 'debug'];
 
         foreach ($checkbox_fields as $checkbox_field) {
             if (!isset($vars[$checkbox_field])) {
@@ -1919,8 +2057,7 @@ class VirtfusionDirectProvisioningMod extends Module
             $request = $api->get_query('packages');
 
             if (!$this->apiRequestSucceeded($request, [200])) {
-                $msg =  ($request['response']) ? json_decode($request['response']) : 'Invalid API Token';
-                $this->log($vars['hostname'], serialize($msg), 'output', false);
+                $this->log($vars['hostname'], $this->httpSummary($request), 'output', false);
                 return false;
             }
 
@@ -2022,7 +2159,8 @@ class VirtfusionDirectProvisioningMod extends Module
                 return [];
             }
 
-            // Return all package meta fields
+            // Ignore attempts to create a local IPv6 capability.
+            unset($vars['meta']['ipv6']);
             foreach ($vars['meta'] as $key => $value) {
                 $meta[] = [
                     'key' => $key,
@@ -2062,7 +2200,14 @@ class VirtfusionDirectProvisioningMod extends Module
                 return [];
             }
 
-            // Return all package meta fields
+            // Keep rollback metadata without using it to control remote services.
+            foreach (['virtfusion-default_os_template', 'ipv6'] as $key) {
+                unset($vars['meta'][$key]);
+                $original = $this->packageMetaValue($package, $key);
+                if ($original !== null) {
+                    $vars['meta'][$key] = $original;
+                }
+            }
             foreach ($vars['meta'] as $key => $value) {
                 $meta[] = [
                     'key' => $key,
@@ -2143,13 +2288,6 @@ class VirtfusionDirectProvisioningMod extends Module
                     'message' => Language::_('VirtfusionDirectProvisioningMod.!error.meta[package_id].valid', true)
                 ]
             ],
-            'meta[ipv6]' => [
-                'valid' => [
-                    'if_set' => true,
-                    'rule' => ['in_array', ['0', '1']],
-                    'message' => Language::_('VirtfusionDirectProvisioningMod.!error.meta.ipv6.valid', true)
-                ]
-            ]
         ];
 
         return $rules;
@@ -2226,26 +2364,6 @@ class VirtfusionDirectProvisioningMod extends Module
         );
         $fields->setField($package_id);
 
-        $ipv6_value = $vars->meta['ipv6'] ?? null;
-        $ipv6 = $fields->label(
-            Language::_('VirtfusionDirectProvisioningMod.package_fields.ipv6', true),
-            'virtfusion_direct_provisioning_mod_ipv6'
-        );
-        $ipv6->attach($fields->fieldSelect(
-            'meta[ipv6]',
-            [
-                '1' => Language::_('VirtfusionDirectProvisioningMod.ipv6_options.yes', true),
-                '0' => Language::_('VirtfusionDirectProvisioningMod.ipv6_options.no', true)
-            ],
-            $ipv6_value === null || $ipv6_value === '' ? '1' : ($this->boolValue($ipv6_value) ? '1' : '0'),
-            ['id' => 'virtfusion_direct_provisioning_mod_ipv6']
-        ));
-        $ipv6->attach($fields->tooltip(
-            Language::_('VirtfusionDirectProvisioningMod.package_fields.ipv6.help_text', true),
-            'virtfusion_direct_provisioning_mod_ipv6'
-        ));
-        $fields->setField($ipv6);
-
         $traffic_block_gb = $fields->label(
             Language::_('VirtfusionDirectProvisioningMod.package_fields.traffic_block_gb', true),
             'virtfusion_direct_provisioning_mod_traffic_block_gb'
@@ -2271,7 +2389,6 @@ class VirtfusionDirectProvisioningMod extends Module
                         "virtfusion_direct_provisioning_mod_hypervisor_group_id",
                         "virtfusion_direct_provisioning_mod_default_ipv4",
                         "virtfusion_direct_provisioning_mod_package_id",
-                        "virtfusion_direct_provisioning_mod_ipv6"
                     ];
                     var blockIds = [
                         "virtfusion_direct_provisioning_mod_traffic_block_gb"
@@ -2343,12 +2460,9 @@ class VirtfusionDirectProvisioningMod extends Module
             return $this->provisionTrafficBlock($package, $vars, $parent_service);
         }
 
-        // $this->Input->setErrors(['api' => ['response' => print_r($client, true)]]);
-        // return;
-        $create_config_options = $vars['configoptions'] ?? [];
+        $create_config_options = $this->serverOptions($vars['configoptions'] ?? []);
         $ipv4_count = $this->getIpv4Quantity($package, $create_config_options);
         $server_id = 0;
-        $virtfusion_has_ipv6 = $this->packageHasIpv6($package);
         $virtfusion_backup_plan_id = '';
         $virtfusion_build_state = 'awaiting_install';
         // Load the API
@@ -2467,7 +2581,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
                     $request_params = $this->applyCreateConfigOptions($request_params, $create_config_options);
 
-                    if (!array_key_exists('traffic', $create_config_options)
+                    if ((!isset($create_config_options['traffic']) || $create_config_options['traffic'] === '')
                         && isset($create_config_options[self::ADDITIONAL_TRAFFIC_OPTION])
                         && $create_config_options[self::ADDITIONAL_TRAFFIC_OPTION] !== '') {
                         $additional_traffic = $create_config_options[self::ADDITIONAL_TRAFFIC_OPTION];
@@ -2496,8 +2610,13 @@ class VirtfusionDirectProvisioningMod extends Module
                             return;
                         }
                         $package_data = json_decode((string) $package_request['response']);
-                        $target_traffic = (int) ($package_data->data->traffic ?? 0)
-                            + (int) $additional_traffic;
+                        $target_traffic = $this->trafficAllowance($package_data->data->traffic ?? null, $additional_traffic);
+                        if ($target_traffic === null) {
+                            $this->Input->setErrors(['api' => ['response' => Language::_(
+                                'VirtfusionDirectProvisioningMod.!error.package.target', true
+                            )]]);
+                            return;
+                        }
                         if ($target_traffic > 999999999) {
                             $this->Input->setErrors([
                                 'configoptions' => [
@@ -2528,7 +2647,13 @@ class VirtfusionDirectProvisioningMod extends Module
 
                     $data = json_decode($request['response']);
 
-                    $server_id = $data->data->id;
+                    $server_id = $data->data->id ?? null;
+                    if (!filter_var($server_id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) {
+                        $this->Input->setErrors(['api' => ['response' => Language::_(
+                            'VirtfusionDirectProvisioningMod.!error.server.unavailable', true
+                        )]]);
+                        return;
+                    }
 
                     if (isset($create_config_options[self::BACKUP_PLAN_OPTION])) {
                         $virtfusion_backup_plan_id = $create_config_options[self::BACKUP_PLAN_OPTION];
@@ -2536,7 +2661,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
                     if ($virtfusion_backup_plan_id !== '' && is_numeric($virtfusion_backup_plan_id)) {
                         $backup_request = $server_api->setBackupPlan($server_id, $virtfusion_backup_plan_id);
-                        $this->log($row->meta->hostname . '| backup plan', serialize($backup_request), 'output', in_array($backup_request['info']['http_code'], [200, 201, 204]));
+                        $this->log($row->meta->hostname . '| backup plan', $this->httpSummary($backup_request), 'output', in_array($backup_request['info']['http_code'], [200, 201, 204]));
                     }
 
                     if (isset($create_config_options[self::CPU_THROTTLE_OPTION])
@@ -2547,7 +2672,7 @@ class VirtfusionDirectProvisioningMod extends Module
                         ]);
                         $this->log(
                             $row->meta->hostname . '| cpu throttle',
-                            serialize($cpu_throttle_request),
+                            $this->httpSummary($cpu_throttle_request),
                             'output',
                             $this->apiRequestSucceeded($cpu_throttle_request, [200, 201, 204])
                         );
@@ -2584,11 +2709,6 @@ class VirtfusionDirectProvisioningMod extends Module
                 'value' => $virtfusion_build_state,
                 'encrypted' => 0
             ],
-            [
-                'key' => self::IPV6_AVAILABLE_FIELD,
-                'value' => $virtfusion_has_ipv6 ? '1' : '0',
-                'encrypted' => 0
-            ]
         ];
 
         return $service_meta;
@@ -2622,12 +2742,6 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         $service_fields = $this->normalizeLegacyServiceFields($this->serviceFieldsToObject($service->fields));
-        $ipv6_available = $this->serviceHasIpv6($service_fields);
-        if (isset($vars['staff_id']) && array_key_exists(self::IPV6_AVAILABLE_FIELD, $vars)) {
-            $ipv6_available = $this->boolValue($vars[self::IPV6_AVAILABLE_FIELD]);
-        }
-        $vars[self::IPV6_AVAILABLE_FIELD] = $ipv6_available ? '1' : '0';
-
         $this->Input->setRules($this->getServiceRules($vars, true, $package));
         if (!$this->Input->validates($vars)) {
             return;
@@ -2636,8 +2750,25 @@ class VirtfusionDirectProvisioningMod extends Module
         // Only update the service if 'use_module' is true
         if (($vars['use_module'] ?? 'true') == 'true') {
             // we need the api
-            if ($module_row = $this->getModuleRow()) {
-                $config_options = $vars['configoptions'] ?? [];
+            if ($module_row = $this->serviceRow($service, $package)) {
+                $config_options = $this->serverOptions($vars['configoptions'] ?? []);
+                // Blesta may supply every option during a retry. Keep the original journal targets.
+                $journal = json_decode((string) ($service_fields->{self::RESOURCE_CHANGE_OPERATION_FIELD} ?? ''), true);
+                $resume = ($journal['status'] ?? null) !== 'completed' ? ($journal['targets'] ?? []) : [];
+                if (isset($config_options['traffic']) && $config_options['traffic'] !== '') {
+                    unset($config_options[self::ADDITIONAL_TRAFFIC_OPTION]);
+                }
+                foreach (['memory', 'cpuCores', 'traffic', self::ADDITIONAL_TRAFFIC_OPTION, 'storage',
+                    self::BACKUP_PLAN_OPTION, self::CPU_THROTTLE_OPTION] as $key) {
+                    $target = $key === self::ADDITIONAL_TRAFFIC_OPTION ? 'traffic' : $key;
+                    if (!isset($resume[$target]) && array_key_exists($key, $config_options)
+                        && $this->configOptionValuesEqual(
+                            $config_options[$key], $this->getServiceConfigOptionValue($service, $key)
+                        )) {
+                        unset($config_options[$key]);
+                    }
+                }
+                $vars['configoptions'] = $config_options;
                 $resource_data = $this->applyJournaledResourceOptions(
                     $module_row,
                     $service,
@@ -2655,7 +2786,7 @@ class VirtfusionDirectProvisioningMod extends Module
                     $vars[$field] = $value;
                 }
                 
-                $data = $this->adjustIpAddresses($module_row, $service_fields, $vars, $package);
+                $data = $this->adjustIpAddresses($module_row, $service_fields, $vars, $package, $service);
 
                 if (!empty($data['errors']['err_msg'])) {
                     $this->Input->setErrors(['api' => ['response' => $data['errors']['err_msg']]]);
@@ -2689,6 +2820,11 @@ class VirtfusionDirectProvisioningMod extends Module
                         }
                     }
                 }
+            } else {
+                $this->Input->setErrors(['api' => ['response' => Language::_(
+                    'VirtfusionDirectProvisioningMod.!error.module_row.missing', true
+                )]]);
+                return null;
             }
         }
 
@@ -2703,7 +2839,6 @@ class VirtfusionDirectProvisioningMod extends Module
             self::PRIMARY_IPV4_FIELD,
             self::SECONDARY_IPV4_FIELD,
             'virtfusion_ipv6_cidr',
-            self::IPV6_AVAILABLE_FIELD,
             'virtfusion_backup_plan_id',
             self::BUILD_STATE_FIELD,
             'virtfusion_cpu_throttle'
@@ -2727,8 +2862,8 @@ class VirtfusionDirectProvisioningMod extends Module
             }),
             $encrypted_fields,
             array_merge(
+                !empty($resource_data['completed']) ? [self::RESOURCE_CHANGE_OPERATION_FIELD] : [],
                 [
-                    self::RESOURCE_CHANGE_OPERATION_FIELD,
                     'virtfusion_build_status',
                     'virtfusion_restart_required',
                     'virtfusion_restart_required_at'
@@ -2758,45 +2893,7 @@ class VirtfusionDirectProvisioningMod extends Module
      */
     public function suspendService($package, $service, $parent_package = null, $parent_service = null)
     {
-        if ($this->isTrafficBlockPackage($package)) {
-            return true;
-        }
-
-        if (($row = $this->getModuleRow())) {
-            $api = $this->getApiFromRow($row);
-            $service_fields = $this->normalizeLegacyServiceFields($this->serviceFieldsToObject($service->fields));
-
-            $api->loadCommand('virtfusion_server');
-
-            try {
-                $server_api = new VirtfusionServer($api);
-                $request = $server_api->suspend($service_fields->virtfusion_server_id, []);
-
-                $success = false;
-
-                if (isset($request['info'])) {
-                    if ($request['info']['http_code'] === 204) {
-                        $success = true;
-                    } else {
-                        $this->Input->setErrors(['api' => ['response' => 'Received  a ' . $request['info']['http_code'] . ' http code from the API. The action was unsuccessful.']]);
-                    }
-                } else {
-                    $this->Input->setErrors(['api' => ['response' => 'Failed to get a response from the API. The action was unsuccessful.']]);
-                }
-
-                $this->log($row->meta->hostname . '| suspend', serialize($request), 'output', $success);
-
-                if (!$success) {
-                    return;
-                }
-                return true;
-            } catch (\Throwable $e) {
-                $this->setModuleActionException($row, 'suspend exception', $e);
-                return;
-            }
-        }
-
-        return null;
+        return $this->submitLifecycle('suspend', $package, $service);
     }
 
     /**
@@ -2819,45 +2916,7 @@ class VirtfusionDirectProvisioningMod extends Module
      */
     public function unsuspendService($package, $service, $parent_package = null, $parent_service = null)
     {
-        if ($this->isTrafficBlockPackage($package)) {
-            return true;
-        }
-
-        if (($row = $this->getModuleRow())) {
-            $api = $this->getApiFromRow($row);
-            $service_fields = $this->normalizeLegacyServiceFields($this->serviceFieldsToObject($service->fields));
-
-            $api->loadCommand('virtfusion_server');
-
-            try {
-                $server_api = new VirtfusionServer($api);
-                $request = $server_api->unsuspend($service_fields->virtfusion_server_id, []);
-
-                $success = false;
-
-                if (isset($request['info'])) {
-                    if ($request['info']['http_code'] === 204) {
-                        $success = true;
-                    } else {
-                        $this->Input->setErrors(['api' => ['response' => 'Received  a ' . $request['info']['http_code'] . ' http code from the API. The action was unsuccessful.']]);
-                    }
-                } else {
-                    $this->Input->setErrors(['api' => ['response' => 'Failed to get a response from the API. The action was unsuccessful.']]);
-                }
-
-                $this->log($row->meta->hostname . '| unsuspend', serialize($request), 'output', $success);
-
-                if (!$success) {
-                    return;
-                }
-                return true;
-            } catch (\Throwable $e) {
-                $this->setModuleActionException($row, 'unsuspend exception', $e);
-                return;
-            }
-        }
-
-        return null;
+        return $this->submitLifecycle('unsuspend', $package, $service);
     }
 
     /**
@@ -2880,44 +2939,7 @@ class VirtfusionDirectProvisioningMod extends Module
      */
     public function cancelService($package, $service, $parent_package = null, $parent_service = null)
     {
-        if ($this->isTrafficBlockPackage($package)) {
-            return true;
-        }
-
-        if (($row = $this->getModuleRow())) {
-            $api = $this->getApiFromRow($row);
-            $service_fields = $this->normalizeLegacyServiceFields($this->serviceFieldsToObject($service->fields));
-
-            $api->loadCommand('virtfusion_server');
-
-            try {
-                $server_api = new VirtfusionServer($api);
-                $request = $server_api->cancel($service_fields->virtfusion_server_id, []);
-
-                $success = false;
-
-                if (isset($request['info'])) {
-                    if ($request['info']['http_code'] === 204) {
-                        $success = true;
-                    } else {
-                        $this->Input->setErrors(['api' => ['response' => 'Received  a ' . $request['info']['http_code'] . ' http code from the API. The action was unsuccessful.']]);
-                    }
-                } else {
-                    $this->Input->setErrors(['api' => ['response' => 'Failed to get a response from the API. The action was unsuccessful.']]);
-                }
-
-                $this->log($row->meta->hostname . '| cancel', serialize($request), 'output', $success);
-
-                if (!$success) {
-                    return;
-                }
-                return true;
-            } catch (\Throwable $e) {
-                $this->setModuleActionException($row, 'cancel exception', $e);
-                return;
-            }
-        }
-        return null;
+        return $this->submitLifecycle('cancel', $package, $service);
     }
 
     /**
@@ -2935,7 +2957,7 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         if (!$this->isTrafficBlockPackage($package)) {
-            $config_options = $vars['configoptions'] ?? [];
+            $config_options = $this->serverOptions($vars['configoptions'] ?? []);
             foreach ([
                 'hypervisorId',
                 'ipv4',
@@ -3147,7 +3169,7 @@ class VirtfusionDirectProvisioningMod extends Module
             return true;
         }
 
-        $config_options = $vars['configoptions'] ?? [];
+        $config_options = $this->serverOptions($vars['configoptions'] ?? []);
         foreach ([
             'autoBuild',
             'operatingSystemId',
@@ -3314,7 +3336,14 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         $package_changed = isset($vars['pricing_id']) && $vars['pricing_id'] != $service->pricing_id;
-        if (!array_key_exists('storage', $config_options) && !$package_changed) {
+        if (isset($config_options['storage']) && $config_options['storage'] !== ''
+            && !$this->validStorageTarget($service, $config_options['storage'])) {
+            $this->Input->setErrors(['configoptions' => [
+                'storage' => Language::_('VirtfusionDirectProvisioningMod.!error.storage.downgrade', true)
+            ]]);
+            return false;
+        }
+        if (!$package_changed) {
             return true;
         }
 
@@ -3323,75 +3352,48 @@ class VirtfusionDirectProvisioningMod extends Module
             return true;
         }
 
-        $row = $this->getModuleRow($service->module_row_id ?? null);
+        // An explicit size overrides the package disk in changeServicePackage().
+        if ($this->getServiceConfigOptionValue($service, 'storage') !== null) {
+            return true;
+        }
+        Loader::loadModels($this, ['Packages']);
+        $source = $this->Packages->getByPricingId($service->pricing_id);
+        $target = $this->Packages->getByPricingId($vars['pricing_id']);
+        $from = $source->meta->package_id ?? null;
+        $to = $target->meta->package_id ?? null;
+        if (!$from || !$to) {
+            $this->Input->setErrors([
+                'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.package.target', true)]
+            ]);
+            return false;
+        }
+        if ((string) $from === (string) $to) {
+            return true;
+        }
+
+        $row = $this->serviceRow($service, $source);
         if (!$row) {
             $this->Input->setErrors([
                 'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.module_row.missing', true)]
             ]);
             return false;
         }
-
-        $api = $this->getApiFromRow($row);
-        $server_request = $api->get_query('servers/' . $service_fields->virtfusion_server_id);
-        if (!$this->apiRequestSucceeded($server_request, [200])) {
+        // Compare paid package sizes, not a potentially larger disk granted by staff.
+        $api = $this->getServerApiFromRow($row);
+        $old_size = $this->toolsData($api->getPkg($from))->primaryStorage ?? null;
+        $new_size = $this->toolsData($api->getPkg($to))->primaryStorage ?? null;
+        if (!is_numeric($old_size) || !is_numeric($new_size)) {
             $this->Input->setErrors([
-                'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.resource.current', true)]
+                'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.package.target', true)]
             ]);
             return false;
         }
-
-        $server_data = json_decode($server_request['response']);
-        $current_storage = $this->getPrimaryStorage($server_data);
-        $package_storage = null;
-        if ($package_changed) {
-            Loader::loadModels($this, ['Packages']);
-            $target_package = $this->Packages->getByPricingId($vars['pricing_id']);
-            $target_package_id = $target_package
-                ? ($target_package->meta->package_id ?? null)
-                : null;
-
-            if (!$target_package_id) {
-                $this->Input->setErrors([
-                    'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.package.target', true)]
-                ]);
-                return false;
-            }
-
-            $package_request = $api->get_query('packages/' . $target_package_id);
-            if (!$this->apiRequestSucceeded($package_request, [200])) {
-                $this->Input->setErrors([
-                    'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.package.target', true)]
-                ]);
-                return false;
-            }
-
-            $package_data = json_decode($package_request['response']);
-            $package_storage = isset($package_data->data->primaryStorage)
-                ? (int) $package_data->data->primaryStorage
-                : null;
-
-            if ($current_storage !== null && $package_storage !== null && $package_storage < $current_storage) {
-                $this->Input->setErrors([
-                    'configoptions' => [
-                        'storage' => Language::_('VirtfusionDirectProvisioningMod.!error.storage.downgrade', true)
-                    ]
-                ]);
-                return false;
-            }
+        if ((int) $new_size < (int) $old_size) {
+            $this->Input->setErrors(['configoptions' => [
+                'storage' => Language::_('VirtfusionDirectProvisioningMod.!error.storage.downgrade', true)
+            ]]);
+            return false;
         }
-
-        if (isset($config_options['storage']) && $config_options['storage'] !== '' && $current_storage !== null) {
-            $requested_storage = (int) $config_options['storage'];
-            if ($requested_storage < $current_storage) {
-                $this->Input->setErrors([
-                    'configoptions' => [
-                        'storage' => Language::_('VirtfusionDirectProvisioningMod.!error.storage.downgrade', true)
-                    ]
-                ]);
-                return false;
-            }
-        }
-
         return true;
     }
 
@@ -3463,7 +3465,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
         $service_fields = $this->normalizeLegacyServiceFields($this->serviceFieldsToObject($service->fields));
 
-        if (($row = $this->getModuleRow()) && isset($service_fields->virtfusion_server_id)) {
+        if (($row = $this->serviceRow($service, $package_from)) && isset($service_fields->virtfusion_server_id)) {
             $api = $this->getApiFromRow($row);
             $server_id = $service_fields->virtfusion_server_id;
 
@@ -3474,7 +3476,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 $server_info = $api->get_query("servers/$server_id");
                 $this->log(
                     $row->meta->hostname . '| client get server',
-                    serialize($server_info),
+                    $this->httpSummary($server_info),
                     'output',
                     $this->apiRequestSucceeded($server_info, [200])
                 );
@@ -3487,7 +3489,7 @@ class VirtfusionDirectProvisioningMod extends Module
                     $pkg_response = $api->get_query("packages/$new_pkg_id");
                     $this->log(
                         $row->meta->hostname . '| client get pkg',
-                        serialize($pkg_response),
+                        $this->httpSummary($pkg_response),
                         'output',
                         $this->apiRequestSucceeded($pkg_response, [200])
                     );
@@ -3524,7 +3526,7 @@ class VirtfusionDirectProvisioningMod extends Module
                         'primaryDiskReadIOPS' => true,
                         'primaryDiskReadThroughput' => true,
                         'primaryDiskSize' => $this->getServiceConfigOptionValue($service, 'storage') === null
-                            && $new_primary_storage >= $primary_storage,
+                            && $new_primary_storage > $primary_storage,
                         'primaryDiskWriteIOPS' => true,
                         'primaryDiskWriteThroughput' => true,
                         'primaryNetworkInboundSpeed' => $this->currentNetworkSpeed($service) === null
@@ -3535,31 +3537,24 @@ class VirtfusionDirectProvisioningMod extends Module
                             && $this->getServiceConfigOptionValue($service, self::ADDITIONAL_TRAFFIC_OPTION) === null
                     ];
                     $server_pkg_data = $server_api->changePkg($server_id, $new_pkg_id, $package_changes);
-                    $server_response = json_decode($server_pkg_data['response'] ?? '');
                     $this->log(
                         $row->meta->hostname . '| client upgrade server',
-                        serialize($server_pkg_data),
+                        $this->httpSummary($server_pkg_data),
                         'output',
                         $this->apiRequestSucceeded($server_pkg_data, [200])
                     );
 
                     if (!$this->apiRequestSucceeded($server_pkg_data, [200])) {
-                        $msg = isset($server_response->errors)
-                            ? implode('<br />', $server_response->errors)
-                            : Language::_('VirtfusionDirectProvisioningMod.!error.package.change', true);
+                        $msg = Language::_('VirtfusionDirectProvisioningMod.!error.package.change', true);
 
                         $this->Input->setErrors(['api' => ['response' => $msg]]);
                         return null;
                     }
 
-                    $vf_pkg_request = $server_api->getPkg( $package_from->meta->package_id );
-                    $vf_pkg_data_from = json_decode((string) ($vf_pkg_request['response'] ?? ''));
-
-                    $package_traffic_from = (int)($vf_pkg_data_from->data->traffic);
-                    $current_traffic = (int)($server_data->data->settings->resources->traffic ?? 0);
-
-                    if ($current_traffic > $package_traffic_from) {
-                        $additional_traffic = $current_traffic - $package_traffic_from;
+                    // Replaying a package change must not add the previous allowance a second time.
+                    $additional_traffic = $this->getServiceConfigOptionValue($service, self::ADDITIONAL_TRAFFIC_OPTION);
+                    if ($this->getServiceConfigOptionValue($service, 'traffic') === null
+                        && $additional_traffic !== null && $additional_traffic !== '') {
                         $traffic_result = $this->updateTraffic(
                             $row,
                             $service_fields,
@@ -3579,7 +3574,6 @@ class VirtfusionDirectProvisioningMod extends Module
                         [],
                         [],
                         [
-                            self::RESOURCE_CHANGE_OPERATION_FIELD,
                             'virtfusion_restart_required',
                             'virtfusion_restart_required_at'
                         ]
@@ -3591,11 +3585,14 @@ class VirtfusionDirectProvisioningMod extends Module
                     return null;
                 }
             } catch (\Throwable $e) {
-                $this->Input->setErrors(['api' => ['response' => print_r($e->getMessage(), true)]]);
+                $this->setModuleActionException($row, 'package change', $e);
                 return null;
             }
         }
 
+        $this->Input->setErrors(['api' => ['response' => Language::_(
+            'VirtfusionDirectProvisioningMod.!error.server.unavailable', true
+        )]]);
         return null;
     }
 
@@ -3610,7 +3607,7 @@ class VirtfusionDirectProvisioningMod extends Module
      */
     public function getAdminServiceInfo($service, $package)
     {
-        $row = $this->getModuleRow();
+        $row = $this->serviceRow($service, $package);
 
         // Load the view into this object, so helpers can be automatically added to the view
         $this->view = new View(
@@ -3633,7 +3630,10 @@ class VirtfusionDirectProvisioningMod extends Module
             $this->view->set(
                 'traffic_block_size',
                 isset($service_fields->virtfusion_traffic_block_gb)
-                    ? $this->formatTrafficBlockSize($service_fields->virtfusion_traffic_block_gb)
+                    ? $this->formatTrafficBlockSize(
+                        $service_fields->virtfusion_traffic_block_gb,
+                        $this->trafficBytesPerGb($service_fields->virtfusion_traffic_block_unit ?? null)
+                    )
                     : null
             );
         } else {
@@ -3681,7 +3681,9 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         return [
-            'tabAdminManage' => Language::_('VirtfusionDirectProvisioningMod.tabManage', true)
+            'tabAdminManage' => Language::_('VirtfusionDirectProvisioningMod.tabManage', true),
+            'tabAdminFirewall' => Language::_('VirtfusionDirectProvisioningMod.firewall.title', true),
+            'tabAdminServerTasks' => Language::_('VirtfusionDirectProvisioningMod.server_tasks.title', true)
         ];
     }
 
@@ -3700,113 +3702,122 @@ class VirtfusionDirectProvisioningMod extends Module
         Loader::loadHelpers($this, ['Date', 'Form', 'Html']);
 
         $message = null;
-        $post = $post ?? [];
-        if (!empty($post['confirm_absent'])) {
-            $operation = $this->serviceOperationState(
-                $service->id,
-                self::TRAFFIC_BLOCK_OPERATION_FIELD
-            );
-            $row = $this->getModuleRow($service->module_row_id ?? null);
-            if (!$operation || !$row || ($operation['status'] ?? null) !== 'provisioning_unknown') {
-                $this->Input->setErrors([
-                    'traffic_block' => [
-                        'reconcile' => Language::_('VirtfusionDirectProvisioningMod.!error.traffic_block.reconcile', true)
-                    ]
-                ]);
-            } else {
-                try {
-                    $lock = $this->acquireOperationLock(
-                        'traffic',
-                        $row->id,
-                        $operation['server_id']
-                    );
-                } catch (\Throwable $e) {
-                    $lock = null;
-                }
-
-                if (!$lock) {
-                    $this->Input->setErrors([
-                        'traffic_block' => [
-                            'locked' => Language::_('VirtfusionDirectProvisioningMod.!error.traffic_block.locked', true)
-                        ]
-                    ]);
-                } else {
-                    try {
-                        $server_api = $this->getServerApiFromRow($row);
-                        $request = $server_api->getTrafficBlocks($operation['server_id']);
-                        if (!$this->apiRequestSucceeded($request, [200])) {
-                            $this->Input->setErrors([
-                                'api' => ['response' => $this->apiErrorMessage($request)]
-                            ]);
-                        } else {
-                            $data = json_decode((string) $request['response']);
-                            $assigned = (array) ($data->data->assigned ?? []);
-                            $matches = $this->findNewTrafficBlocks(
-                                $operation['before_ids'] ?? [],
-                                $assigned,
-                                $operation['month'],
-                                $operation['amount']
-                            );
-                            if (count($matches) === 1) {
-                                $operation['status'] = 'completed';
-                                $operation['block_id'] = $matches[0]->id;
-                                $operation['updated_at'] = date('c');
-                                $this->persistServiceOperationState(
-                                    $service->id,
-                                    self::TRAFFIC_BLOCK_OPERATION_FIELD,
-                                    $operation
-                                );
-                                $message = Language::_(
-                                    'VirtfusionDirectProvisioningMod.traffic_block.reconcile_found',
-                                    true
-                                );
-                            } elseif (count($matches) > 1) {
-                                $this->Input->setErrors([
-                                    'traffic_block' => [
-                                        'ambiguous' => Language::_('VirtfusionDirectProvisioningMod.!error.traffic_block.ambiguous', true)
-                                    ]
-                                ]);
-                            } elseif ((int) ($data->data->available->current->month ?? 0)
-                                !== (int) $operation['month']) {
-                                $this->Input->setErrors([
-                                    'traffic_block' => [
-                                        'expired' => Language::_('VirtfusionDirectProvisioningMod.!error.traffic_block.period_changed', true)
-                                    ]
-                                ]);
-                            } else {
-                                $operation['status'] = 'retry_confirmed';
-                                $operation['confirmed_at'] = date('c');
-                                $operation['updated_at'] = date('c');
-                                if ($this->persistServiceOperationState(
-                                    $service->id,
-                                    self::TRAFFIC_BLOCK_OPERATION_FIELD,
-                                    $operation
-                                )) {
-                                    $message = Language::_(
-                                        'VirtfusionDirectProvisioningMod.traffic_block.retry_confirmed',
-                                        true
-                                    );
-                                }
-                            }
-                        }
-                    } finally {
-                        $this->releaseOperationLock($lock);
-                    }
-                }
-            }
+        if (!empty($post['confirm_absent']) || !empty($post['link_block'])) {
+            $message = $this->reconcileTrafficBlock($service, $post);
         }
-
         $operation = $this->serviceOperationState(
             $service->id,
             self::TRAFFIC_BLOCK_OPERATION_FIELD
         );
         $this->view->set('service', $service);
+        if ($operation === false) {
+            $this->trafficBlockError('conflict');
+            $operation = ['status' => 'invalid'];
+        }
         $this->view->set('operation', $operation);
         $this->view->set('message', $message);
         return $this->view->fetch();
     }
 
-    private function getRemoteServerInfo($module_row, $server_id, $include_management_data = true)
+    private function reconcileTrafficBlock($service, array $post)
+    {
+        $row = !empty($service->module_row_id) ? $this->getModuleRow($service->module_row_id) : null;
+        $operation = $this->serviceOperationState($service->id, self::TRAFFIC_BLOCK_OPERATION_FIELD);
+        if (!$row || (int) $row->id !== (int) $service->module_row_id
+            || !$this->validBlockOperation($operation, $service->id, $row->id)
+            || !in_array($operation['status'], ['submitting', 'provisioning_unknown'], true)) {
+            return $this->trafficBlockError('reconcile');
+        }
+        try {
+            $lock = $this->acquireOperationLock('traffic', $row->id, $operation['server_id']);
+        } catch (\Throwable $e) {
+            $lock = null;
+        }
+        if (!$lock) {
+            return $this->trafficBlockError('locked');
+        }
+        try {
+            // Another activation may have completed while the staff request was waiting.
+            if ($operation !== $this->serviceOperationState($service->id, self::TRAFFIC_BLOCK_OPERATION_FIELD)) {
+                return $this->trafficBlockError('reconcile');
+            }
+            $api = $this->getServerApiFromRow($row);
+            $request = $api->getTrafficBlocks($operation['server_id']);
+            $data = json_decode((string) ($request['response'] ?? ''));
+            $assigned = $this->assignedTrafficBlocks($data);
+            if (!$this->apiRequestSucceeded($request, [200]) || $assigned === null) {
+                return $this->trafficBlockError('period');
+            }
+            $matches = $this->findNewTrafficBlocks(
+                $operation['before_ids'], $assigned, $operation['month'], $operation['amount']
+            );
+            if (!empty($post['link_block'])) {
+                $id = is_scalar($post['block_id'] ?? null) ? (string) $post['block_id'] : '';
+                $matches = array_filter($matches, static fn($block) => (string) $block->id === $id);
+                $block = reset($matches);
+                if (count($matches) !== 1 || !$this->sameTrafficPeriod($operation, [
+                    'month' => $block->month, 'starts_at' => $block->start ?? null, 'ends_at' => $block->end ?? null
+                ])) {
+                    return $this->trafficBlockError('conflict');
+                }
+                $operation['status'] = 'completed';
+                $operation['block_id'] = $block->id;
+                $message = Language::_('VirtfusionDirectProvisioningMod.traffic_block.reconcile_found', true);
+            } else {
+                if ($matches) {
+                    return $this->trafficBlockError('ambiguous');
+                }
+                $period = $data->data->available->current ?? null;
+                if (!$this->sameTrafficPeriod($operation, [
+                    'month' => $period->month ?? null,
+                    'starts_at' => $period->start ?? null,
+                    'ends_at' => $period->end ?? null
+                ])) {
+                    return $this->trafficBlockError('period_changed');
+                }
+                $operation['status'] = 'retry_confirmed';
+                $message = Language::_('VirtfusionDirectProvisioningMod.traffic_block.retry_confirmed', true);
+            }
+            $operation['confirmed_at'] = $operation['updated_at'] = date('c');
+            return $this->persistServiceOperationState($service->id, self::TRAFFIC_BLOCK_OPERATION_FIELD, $operation)
+                ? $message : null;
+        } finally {
+            $this->releaseOperationLock($lock);
+        }
+    }
+
+    // Scope every lookup to this service. Never expose raw jobs or follow a client-provided queue ID.
+    private function serverBuildQueue($api, $id, $after = null)
+    {
+        try {
+            $request = $api->getServerQueue($id);
+        } catch (\Throwable $e) {
+            // Optional progress data must not prevent a build or break the server status page.
+            return null;
+        }
+        $jobs = json_decode((string) ($request['response'] ?? ''))->data ?? null;
+        if (!$this->apiRequestSucceeded($request, [200]) || !is_array($jobs)) {
+            return null;
+        }
+        if ($after === null) {
+            $latest = 0;
+            foreach ($jobs as $job) {
+                $latest = max($latest, (int) ($job->id ?? 0));
+            }
+            return $latest;
+        }
+        foreach ($jobs as $job) {
+            if ((int) ($job->serverId ?? 0) !== (int) $id || ($job->action ?? '') !== 'build_server'
+                || (int) ($job->id ?? 0) <= $after) {
+                continue;
+            }
+            return in_array($job->state ?? null, ['pending', 'running', 'finished', 'failed'], true)
+                ? $job->state : null;
+        }
+        return null;
+    }
+
+    private function getRemoteServerInfo($module_row, $server_id, $include_management_data = true, $build_after = null)
     {
         $server_api = $this->getServerApiFromRow($module_row);
         $request = $server_api->get($server_id, true);
@@ -3816,8 +3827,17 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         $data = json_decode($request['response']);
+        if (!is_object($data->data ?? null)) {
+            return null;
+        }
         $server_info = new stdClass();
         $server_info->built = !empty($data->data->built) ? 1 : 0;
+        $server_info->built_at = is_string($data->data->built ?? null) ? $data->data->built : null;
+        $server_info->build_failed = $this->boolValue($data->data->buildFailed ?? false);
+        $server_info->tasks_known = isset($data->data->tasks->active);
+        if (is_scalar($build_after) && ctype_digit((string) $build_after)) {
+            $server_info->build_job = $this->serverBuildQueue($server_api, $server_id, (int) $build_after);
+        }
         $server_info->name = $data->data->name ?? null;
         $server_info->hostname = $data->data->hostname ?? null;
         $owner_id = $data->data->owner->id ?? ($data->data->ownerId ?? null);
@@ -3826,13 +3846,16 @@ class VirtfusionDirectProvisioningMod extends Module
             : null;
 
         $active_tasks = $data->data->tasks->active ?? false;
-        $pending_tasks = $data->data->tasks->actions->pending ?? [];
+        $pending_tasks = $this->pendingServerActions($data->data->tasks ?? null);
         $server_info->has_active_tasks = $this->taskStateIsActive($active_tasks);
         $server_info->has_pending_tasks = !empty($pending_tasks);
         $server_info->tasks_active = $server_info->has_active_tasks || $server_info->has_pending_tasks;
         $server_info->pending_tasks = [];
         foreach ($pending_tasks as $task) {
-            $server_info->pending_tasks[] = $task->action ?? ('Task #' . ($task->id ?? '?'));
+            $label = $task->action ?? ('Task #' . ($task->id ?? '?'));
+            $server_info->pending_tasks[] = $this->boolValue($task->failed ?? false)
+                ? Language::_('VirtfusionDirectProvisioningMod.tasks.failed', true) . ' ' . $label
+                : $label;
         }
 
         $server_info->os_templates = $include_management_data
@@ -3841,65 +3864,29 @@ class VirtfusionDirectProvisioningMod extends Module
         $server_info->ssh_keys = $include_management_data
             ? $this->getUserSshKeys($server_api, $server_info->owner_id)
             : [];
-        $server_info->network_addresses = (object) [
-            'ipv4' => [],
-            'ipv6_blocks' => [],
-            'ipv6_available_blocks' => []
-        ];
-        $server_info->ipv6_available = false;
-        $server_info->ipv6_enabled = false;
-        $network_interfaces = array_merge(
-            (array) ($data->data->network->interfaces ?? []),
-            (array) ($data->data->network->secondaryInterfaces ?? [])
-        );
-        foreach ($network_interfaces as $interface) {
-            foreach (($interface->ipv4 ?? []) as $ipv4) {
-                $address = trim((string) ($ipv4->address ?? ''));
-                if ($address !== '' && filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-                    $server_info->network_addresses->ipv4[] = $address;
-                }
-            }
-            foreach (($interface->ipv6 ?? []) as $ipv6) {
-                $entry_enabled = !property_exists($ipv6, 'enabled') || $this->boolValue($ipv6->enabled);
-                $server_info->ipv6_available = true;
-                if ($entry_enabled) {
-                    $server_info->ipv6_enabled = true;
-                }
-                $subnet = trim((string) ($ipv6->subnet ?? ''));
-                $cidr = $ipv6->cidr ?? null;
-                if ($subnet !== '' && filter_var($subnet, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)
-                    && is_numeric($cidr) && (int) $cidr >= 0 && (int) $cidr <= 128) {
-                    $block = $subnet . '/' . (int) $cidr;
-                    $server_info->network_addresses->ipv6_available_blocks[] = $block;
-                    if ($entry_enabled) {
-                        $server_info->network_addresses->ipv6_blocks[] = $block;
-                    }
-                }
-            }
-        }
-        $server_info->network_addresses->ipv4 = array_values(array_unique(
-            $server_info->network_addresses->ipv4
-        ));
-        $server_info->network_addresses->ipv6_blocks = array_values(array_unique(
-            $server_info->network_addresses->ipv6_blocks
-        ));
-        $server_info->network_addresses->ipv6_available_blocks = array_values(array_unique(
-            $server_info->network_addresses->ipv6_available_blocks
-        ));
+        $network = $this->serverNetwork($data->data->network ?? null);
+        $server_info->network_addresses = $network;
+        $server_info->firewall_summary = $this->firewallSummary($data->data);
+        $server_info->ipv6_available = !empty($network->ipv6_available_blocks);
+        $server_info->ipv6_enabled = !empty($network->ipv6_blocks);
+        $server_info->ipv6_manageable = $network->ipv6_manageable;
 
         if (!$server_info->built) {
             return $server_info;
         }
 
         $server_info->cpu = $data->data->settings->resources->cpuCores ?? null;
-        $server_info->disk = $data->data->settings->resources->storage ?? null;
+        $server_info->disk = $this->getPrimaryStorage($data);
         $server_info->memory = $data->data->settings->resources->memory ?? null;
-        $server_info->traffic_total = $data->data->traffic->public->currentPeriod->limit ?? null;
-        $server_info->traffic_server = $data->data->settings->resources->traffic ?? null;
+        $server_info->traffic_bytes_per_gb = $this->trafficBytesPerGb($data->data->traffic->bytesPerGb ?? null);
+        $server_info->traffic_server = $this->trafficAllowance($data->data->settings->resources->traffic ?? null, 0);
+        $server_info->traffic_total = $this->trafficAllowance(
+            $data->data->traffic->public->currentPeriod->limit ?? $server_info->traffic_server, 0
+        );
         $server_info->traffic = $server_info->traffic_total ?? $server_info->traffic_server;
         $server_info->traffic_reset = $data->data->traffic->public->currentPeriod->end ?? null;
         $server_info->ipv4_addresses = $server_info->network_addresses->ipv4;
-        $server_info->ipv4 = $server_info->ipv4_addresses[0] ?? null;
+        $server_info->ipv4 = $network->main_ipv4 ?: null;
         $server_info->ipv6_cidr = $server_info->network_addresses->ipv6_blocks[0] ?? null;
         $server_info->ipv6 = $server_info->ipv6_cidr
             ? explode('/', $server_info->ipv6_cidr, 2)[0]
@@ -3999,36 +3986,16 @@ class VirtfusionDirectProvisioningMod extends Module
         $traffic_request = $server_api->getTraffic($server_id);
         if ($this->apiRequestSucceeded($traffic_request, [200])) {
             $traffic_data = json_decode($traffic_request['response']);
-            $current_month = $this->selectCurrentTrafficMonth(
-                (array) ($traffic_data->data->monthly ?? []),
-                $server_info->traffic_reset
-            );
-            if ($current_month) {
-                $server_info->traffic_server = $current_month->limit ?? $server_info->traffic_server;
-                $server_info->traffic_reset = $current_month->end ?? $server_info->traffic_reset;
-                $traffic_in = (float) ($current_month->rx ?? 0);
-                $traffic_out = (float) ($current_month->tx ?? 0);
-                $traffic_total = (float) ($current_month->total ?? ($traffic_in + $traffic_out));
-                $server_info->traffic_in = round($traffic_in / 1000000000, 4);
-                $server_info->traffic_out = round($traffic_out / 1000000000, 4);
-                $server_info->traffic_used = round($traffic_total / 1000000000, 4);
-                $server_info->traffic_in_display = $this->formatTrafficBytes($traffic_in);
-                $server_info->traffic_out_display = $this->formatTrafficBytes($traffic_out);
-                $server_info->traffic_used_display = $this->formatTrafficBytes($traffic_total);
-                $server_info->traffic_blocks = 0;
-                foreach (($current_month->blocks ?? []) as $block) {
-                    $server_info->traffic_blocks += (int) ($block->traffic ?? 0);
+            if (is_object($traffic_data->data ?? null)) {
+                $direction = (int) ($data->data->traffic->public->policy->direction ?? 0);
+                if ($direction === 0) {
+                    $direction = (int) ($data->data->settings->resources->trafficCountDirection ?? 0);
                 }
-                $calculated_total = (int) $server_info->traffic_server
-                    + (int) $server_info->traffic_blocks;
-                $server_info->traffic_total = max(
-                    (int) ($server_info->traffic_total ?? 0),
-                    $calculated_total
+                $this->applyTrafficStatistics(
+                    $server_info,
+                    $traffic_data->data,
+                    $direction
                 );
-                $server_info->traffic = $server_info->traffic_total;
-                $server_info->traffic_percent = (int) $server_info->traffic_total > 0
-                    ? min(100, round(($server_info->traffic_used / (int) $server_info->traffic_total) * 100, 1))
-                    : null;
             }
         }
 
@@ -4221,17 +4188,9 @@ class VirtfusionDirectProvisioningMod extends Module
             ]);
         }
 
-        $ip_addresses = [];
-        foreach (($data->data->network->interfaces[0]->ipv4 ?? []) as $ip) {
-            if (!empty($ip->address)) {
-                $ip_addresses[] = $ip->address;
-            }
-        }
+        $primary = $this->orderedNetworkItems($data->data->network->interfaces ?? [])[0] ?? null;
+        $ip_addresses = array_column($this->orderedNetworkItems($primary->ipv4 ?? []), 'address');
         if (!empty($ip_addresses)) {
-            $preferred_main = $service_fields
-                ? ($service_fields->{self::PRIMARY_IPV4_FIELD} ?? null)
-                : null;
-            $ip_addresses = $this->orderIpv4Addresses($ip_addresses, $preferred_main);
             foreach ([
                 self::PRIMARY_IPV4_FIELD => $ip_addresses[0],
                 self::SECONDARY_IPV4_FIELD => implode(',', array_slice($ip_addresses, 1))
@@ -4245,6 +4204,13 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         return !$this->Services->errors();
+    }
+
+    private function pendingServerActions($tasks)
+    {
+        return array_values(array_filter((array) ($tasks->actions->pending ?? []), function ($action) {
+            return !$this->boolValue($action->complete ?? false);
+        }));
     }
 
     private function taskStateIsActive($task_state)
@@ -4304,6 +4270,9 @@ class VirtfusionDirectProvisioningMod extends Module
 
     private function serverAllowsAction($server_info, $action)
     {
+        if ($action === 'vnc_disable') {
+            return true;
+        }
         if ($server_info && !empty($server_info->has_active_tasks)) {
             return in_array($action, ['manage', 'resetpass_status', 'vnc_disable'], true);
         }
@@ -4339,7 +4308,7 @@ class VirtfusionDirectProvisioningMod extends Module
         exit;
     }
 
-    private function manageStatePayload($server_info, $service_fields = null)
+    private function manageStatePayload($server_info, $service_fields = null, $is_admin = false)
     {
         if (!$server_info) {
             return [
@@ -4354,25 +4323,17 @@ class VirtfusionDirectProvisioningMod extends Module
             $memory_gb = (float) $server_info->memory / 1024;
             $memory = rtrim(rtrim(number_format($memory_gb, 2, '.', ''), '0'), '.') . ' GB';
         }
-        $traffic_used = $server_info->traffic_used_display
-            ?? (isset($server_info->traffic_used) ? $server_info->traffic_used . ' GB' : $empty);
-        $traffic_reset = !empty($server_info->traffic_reset)
-            ? $this->Date->cast($server_info->traffic_reset, 'M j, Y')
-            : $empty;
         $network = $server_info->network_addresses ?? (object) [];
-        $preferred_main = '';
-        if ($service_fields) {
-            $service_fields = $this->normalizeLegacyServiceFields($service_fields);
-            $preferred_main = (string) ($service_fields->{self::PRIMARY_IPV4_FIELD} ?? '');
-        }
-        $ipv4_addresses = $this->orderIpv4Addresses(
-            array_values((array) ($network->ipv4 ?? [])),
-            $preferred_main
-        );
+        $ipv4_addresses = array_values((array) ($network->ipv4 ?? []));
 
         return [
             'available' => true,
             'built' => !empty($server_info->built),
+            'builtAt' => $server_info->built_at ?? null,
+            'firewallSummary' => $server_info->firewall_summary ?? '',
+            'buildFailed' => !empty($server_info->build_failed),
+            'buildJob' => $server_info->build_job ?? null,
+            'tasksKnown' => !empty($server_info->tasks_known),
             'busy' => !empty($server_info->has_active_tasks),
             'tasksLocked' => !empty($server_info->tasks_active),
             'refreshSeconds' => !empty($server_info->has_active_tasks) ? 5 : 60,
@@ -4394,25 +4355,13 @@ class VirtfusionDirectProvisioningMod extends Module
                     'usage' => $server_info->resource_usage->disk ?? null
                 ]
             ],
-            'traffic' => [
-                'used' => $traffic_used,
-                'limit' => isset($server_info->traffic_total) ? $server_info->traffic_total . ' GB' : $empty,
-                'percent' => $server_info->traffic_percent ?? null,
-                'in' => $server_info->traffic_in_display ?? $empty,
-                'out' => $server_info->traffic_out_display ?? $empty,
-                'sum' => $traffic_used,
-                'server' => isset($server_info->traffic_server) ? $server_info->traffic_server . ' GB' : $empty,
-                'blocks' => ($server_info->traffic_blocks ?? 0) . ' GB',
-                'reset' => $traffic_reset
-            ],
+            'traffic' => $this->trafficDisplay($server_info),
             'network' => [
                 'ipv4' => $ipv4_addresses,
-                'mainIpv4' => (string) ($ipv4_addresses[0] ?? ''),
-                'ipv6' => array_values((array) (!empty($server_info->ipv6_enabled)
-                    ? ($network->ipv6_blocks ?? [])
-                    : (!empty($server_info->ipv6_manageable)
-                        ? ($network->ipv6_available_blocks ?? [])
-                        : []))),
+                'primaryCandidates' => $is_admin ? ($network->primary_candidates ?? []) : [],
+                'ipv4Ids' => $is_admin ? ($network->ipv4_ids ?? []) : [],
+                'mainIpv4' => (string) ($network->main_ipv4 ?? ''),
+                'ipv6' => array_values((array) ($network->ipv6_available_blocks ?? [])),
                 'ipv6Available' => !empty($server_info->ipv6_available),
                 'ipv6Enabled' => !empty($server_info->ipv6_enabled),
                 'ipv6Manageable' => !empty($server_info->ipv6_manageable),
@@ -4462,14 +4411,12 @@ class VirtfusionDirectProvisioningMod extends Module
             return $service_fields;
         }
 
-        $module_row = $this->getModuleRow($package->module_row) ?: $this->getModuleRow();
+        $module_row = $this->serviceRow($service, $package);
         if (!$module_row) {
             return $service_fields;
         }
 
-        $api = $this->getApiFromRow($module_row);
-        $api->loadCommand('virtfusion_server');
-        $server_api = new VirtfusionServer($api);
+        $server_api = $this->getServerApiFromRow($module_row);
         $request = $server_api->get($service_fields->virtfusion_server_id);
 
         if (!isset($request['info']) || $request['info']['http_code'] !== 200) {
@@ -4477,32 +4424,16 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         $server_data = json_decode($request['response']);
-        $ip_addresses = [];
-        foreach (($server_data->data->network->interfaces[0]->ipv4 ?? []) as $ip) {
-            if (!empty($ip->address)) {
-                $ip_addresses[] = $ip->address;
+        $primary = $this->orderedNetworkItems($server_data->data->network->interfaces ?? [])[0] ?? null;
+        $network_fields = [];
+        if (is_array($primary->ipv4 ?? null)) {
+            $addresses = array_column($this->orderedNetworkItems($primary->ipv4), 'address');
+            if (count($addresses) === count($primary->ipv4)) {
+                $network_fields = $this->primaryAddressFields($addresses);
             }
         }
-
-        if (empty($ip_addresses) && !isset($server_data->data->network->interfaces[0]->ipv6[0])) {
-            return $service_fields;
-        }
-
-        $ip_addresses = $this->orderIpv4Addresses(
-            $ip_addresses,
-            $service_fields->{self::PRIMARY_IPV4_FIELD} ?? null
-        );
-        $network_fields = [];
-        if (!empty($ip_addresses)) {
-            $network_fields = [
-                self::PRIMARY_IPV4_FIELD => $ip_addresses[0],
-                self::SECONDARY_IPV4_FIELD => implode(',', array_slice($ip_addresses, 1))
-            ];
-        }
-
-        if (isset($server_data->data->network->interfaces[0]->ipv6[0])) {
-            $ipv6 = $server_data->data->network->interfaces[0]->ipv6[0];
-            $network_fields['virtfusion_ipv6_cidr'] = $ipv6->subnet . '/' . $ipv6->cidr;
+        if (isset($primary->ipv6[0]->subnet, $primary->ipv6[0]->cidr)) {
+            $network_fields['virtfusion_ipv6_cidr'] = $primary->ipv6[0]->subnet . '/' . $primary->ipv6[0]->cidr;
         }
 
         if (empty($network_fields)) {
@@ -4526,28 +4457,19 @@ class VirtfusionDirectProvisioningMod extends Module
             ]);
         }
 
-        if (!$this->Services->errors()) {
-            $this->Record->from('service_fields')
-                ->where('service_id', '=', $service->id)
-                ->where('key', 'in', self::LEGACY_NETWORK_FIELDS)
-                ->delete();
-        }
-
         return $service_fields;
     }
 
     private function reconcileServiceMainIpv4($service, $package, $service_fields, $server_info)
     {
-        $remote_addresses = array_values((array) (
-            $server_info->network_addresses->ipv4 ?? []
-        ));
-        if (empty($remote_addresses)) {
+        $main = $server_info->network_addresses->main_ipv4 ?? '';
+        if ($main === '') {
             return $service_fields;
         }
 
         $service_fields = $this->normalizeLegacyServiceFields($service_fields);
         $stored_main = trim((string) ($service_fields->{self::PRIMARY_IPV4_FIELD} ?? ''));
-        if ($stored_main !== '' && in_array($stored_main, $remote_addresses, true)) {
+        if ($stored_main === $main) {
             return $service_fields;
         }
 
@@ -4596,18 +4518,23 @@ class VirtfusionDirectProvisioningMod extends Module
         $server_id = $service_fields->virtfusion_server_id;
         $action = $post['action'] ?? 'manage';
 
-        if (in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'vnc', 'vnc_disable'], true)) {
+        if (in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'vnc'], true)) {
             $state_request = $server_api->get($server_id, true);
-            if ($this->apiRequestSucceeded($state_request, [200])) {
-                $state_data = json_decode($state_request['response']);
-                $active = $state_data->data->tasks->active ?? [];
-                $pending = $state_data->data->tasks->actions->pending ?? [];
-                if ($this->tasksBlockServerAction($action, $active, $pending)) {
-                    $this->Input->setErrors([
-                        'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.tasks.pending', true)]
-                    ]);
-                    return null;
-                }
+            $state_data = json_decode((string) ($state_request['response'] ?? ''));
+            if (!$this->apiRequestSucceeded($state_request, [200]) || !is_object($state_data->data ?? null)
+                || !isset($state_data->data->tasks->active)) {
+                $this->Input->setErrors([
+                    'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.server.unavailable', true)]
+                ]);
+                return null;
+            }
+            $active = $this->taskStateIsActive($state_data->data->tasks->active ?? false);
+            $pending = $this->pendingServerActions($state_data->data->tasks ?? null);
+            if ($this->tasksBlockServerAction($action, $active, $pending)) {
+                $this->Input->setErrors([
+                    'api' => ['response' => Language::_('VirtfusionDirectProvisioningMod.!error.tasks.pending', true)]
+                ]);
+                return null;
             }
         }
 
@@ -4639,7 +4566,7 @@ class VirtfusionDirectProvisioningMod extends Module
             case 'poweroff':
                 $request = $server_api->powerAction($server_id, $action);
                 $success = isset($request['info']) && in_array($request['info']['http_code'], [200, 204]);
-                $this->log($module_row->meta->hostname . '| power ' . $action, serialize($request), 'output', $success);
+                $this->log($module_row->meta->hostname . '| power ' . $action, $this->httpSummary($request), 'output', $success);
 
                 if (!$success) {
                     $this->Input->setErrors(['api' => ['response' => 'The power action was unsuccessful.']]);
@@ -4694,15 +4621,18 @@ class VirtfusionDirectProvisioningMod extends Module
 
                 $data = json_decode($request['response']);
                 $queue = $data->data ?? null;
-                if (!$queue || (isset($queue->serverId) && (int) $queue->serverId !== (int) $server_id)) {
+                if ((int) ($queue->serverId ?? 0) !== (int) $server_id
+                    || (isset($queue->id) && (int) $queue->id !== $queue_id)) {
                     return ['type' => 'password_status', 'status' => 'unknown', 'progress' => null];
                 }
 
                 $progress = isset($queue->progress) && is_numeric($queue->progress)
                     ? max(0, min(100, (float) $queue->progress))
                     : null;
-                $failed = !empty($queue->failed);
-                $finished = !empty($queue->finished) || ($progress !== null && $progress >= 100);
+                // Progress is informational. A worker can still be running at 100 percent.
+                $state = $queue->state ?? null;
+                $failed = $state === 'failed' || $this->boolValue($queue->failed ?? false);
+                $finished = $state === 'finished' || ($state === null && !empty($queue->finished));
 
                 return [
                     'type' => 'password_status',
@@ -4840,20 +4770,26 @@ class VirtfusionDirectProvisioningMod extends Module
                 }
                 $build_params['email'] = $password_login;
                 $ipv6_requested = isset($post['ipv6']) && $this->boolValue($post['ipv6']);
-                if (!empty($server_info->ipv6_enabled)
-                    || (!empty($server_info->ipv6_manageable) && $ipv6_requested)) {
-                    $build_params['ipv6'] = true;
+                $network = $this->serverNetwork($state_data->data->network ?? null);
+                // Old templates omit the field for an already enabled subnet. Keep their default.
+                if ($network->ipv6_manageable) {
+                    if (array_key_exists('ipv6', $post) || ($post['ipv6_choice'] ?? null) === '1') {
+                        $build_params['ipv6'] = $ipv6_requested;
+                    } elseif (!empty($network->ipv6_blocks)) {
+                        $build_params['ipv6'] = true;
+                    }
                 }
                 if (!empty($ssh_key_ids)) {
                     $build_params['sshKeys'] = $ssh_key_ids;
                 }
+                $build_after = $this->serverBuildQueue($server_api, $server_id);
                 $request = $server_api->build($server_id, $build_params);
                 $success = $this->apiRequestSucceeded($request, [200]);
                 $build_log = 'HTTP ' . (int) ($request['info']['http_code'] ?? 0);
                 if ((int) ($request['info']['http_code'] ?? 0) === 422) {
                     $build_log .= '; server=' . (int) $server_id
                         . '; ipv6_requested=' . (!empty($build_params['ipv6']) ? 'true' : 'false')
-                        . '; ipv6_available=' . (!empty($server_info->ipv6_manageable) ? 'true' : 'false');
+                        . '; ipv6_available=' . (!empty($network->ipv6_manageable) ? 'true' : 'false');
                 }
                 $this->log(
                     $module_row->meta->hostname . '| ' . $action . ' server',
@@ -4865,7 +4801,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 if (!$success) {
                     $ipv6_unavailable = (int) ($request['info']['http_code'] ?? 0) === 422
                         && !empty($build_params['ipv6'])
-                        && !empty($server_info->ipv6_manageable)
+                        && !empty($network->ipv6_manageable)
                         && $this->apiResponseReferencesField($request, 'ipv6');
                     $this->Input->setErrors([
                         'api' => [
@@ -4901,6 +4837,9 @@ class VirtfusionDirectProvisioningMod extends Module
                 return [
                     'type' => 'build',
                     'action' => $action,
+                    'previous_built' => $state_data->data->built ?? null,
+                    'previous_failed' => $this->boolValue($state_data->data->buildFailed ?? false),
+                    'build_after' => $build_after,
                     'auth_mode' => $password_login ? 'password' : 'ssh_key',
                     'password' => $password_login ? $build_password : null,
                     'message' => $build_message
@@ -4985,7 +4924,7 @@ class VirtfusionDirectProvisioningMod extends Module
         $message = null;
         $action_result = null;
         $server_info = null;
-        $row = $this->getModuleRow();
+        $row = $this->serviceRow($service, $package);
         $post = !empty($post) ? $post : $_POST;
         $json_response = $this->manageJsonResponseType($get ?? [], $post ?? []);
         $action = $post['action'] ?? null;
@@ -4998,10 +4937,10 @@ class VirtfusionDirectProvisioningMod extends Module
             $server_info = $this->getRemoteServerInfo(
                 $row,
                 $service_fields->virtfusion_server_id,
-                $include_management_data
+                $include_management_data,
+                $json_response === 'state' ? ($get['vf_build_after'] ?? $_GET['vf_build_after'] ?? null) : null
             );
             if ($server_info) {
-                $server_info = $this->applyIpv6ServiceCapability($service_fields, $server_info);
                 $service_fields = $this->reconcileServiceMainIpv4(
                     $service,
                     $package,
@@ -5009,6 +4948,7 @@ class VirtfusionDirectProvisioningMod extends Module
                     $server_info
                 );
                 $this->view->set('server_info', $server_info);
+                $this->view->set('traffic_display', $this->trafficDisplay($server_info));
             }
         }
 
@@ -5019,6 +4959,11 @@ class VirtfusionDirectProvisioningMod extends Module
             );
         }
 
+        if (!empty($post) && !$row) {
+            $this->Input->setErrors(['api' => ['response' => Language::_(
+                'VirtfusionDirectProvisioningMod.!error.module_row.missing', true
+            )]]);
+        }
         if (!empty($post) && $row) {
             if (!$this->serverAllowsAction($server_info, $action)) {
                 $error = !empty($server_info->has_active_tasks)
@@ -5027,6 +4972,10 @@ class VirtfusionDirectProvisioningMod extends Module
                 $this->Input->setErrors(['server' => ['unavailable' => $error]]);
             } elseif (in_array($action, ['refresh_ips', 'refresh_state'], true)) {
                 $message = Language::_('VirtfusionDirectProvisioningMod.tabManage.state_refreshed', true);
+            } elseif ($action === 'set_primary_ipv4') {
+                $this->Input->setErrors(['api' => ['response' => Language::_(
+                    'VirtfusionDirectProvisioningMod.ipAddresses.primary_forbidden', true
+                )]]);
             } elseif ($action === 'remove_ip') {
                 $error = $this->removeIPAddress($package, $service, $post, true);
                 if ($error) {
@@ -5037,11 +4986,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 }
             } elseif (property_exists($service_fields, 'virtfusion_server_id')) {
                 if (is_numeric($service_fields->virtfusion_server_id)) {
-                    $api = $this->getApiFromRow($row);
-
-                    $api->loadCommand('virtfusion_server');
-
-                    $server_api = new VirtfusionServer($api);
+                    $server_api = $this->getServerApiFromRow($row);
                     $result = $this->handleServerAction(
                         $row,
                         $server_api,
@@ -5076,10 +5021,10 @@ class VirtfusionDirectProvisioningMod extends Module
             ]);
         }
 
-        if (in_array($action ?? null, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild'], true)) {
+        if ($row && !empty($service_fields->virtfusion_server_id)
+            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip'], true)) {
             $refreshed_server_info = $this->getRemoteServerInfo($row, $service_fields->virtfusion_server_id);
             if ($refreshed_server_info) {
-                $refreshed_server_info = $this->applyIpv6ServiceCapability($service_fields, $refreshed_server_info);
                 $server_info = $refreshed_server_info;
             }
             if (in_array($action, ['build', 'rebuild'], true)
@@ -5089,6 +5034,7 @@ class VirtfusionDirectProvisioningMod extends Module
             }
             if ($server_info) {
                 $this->view->set('server_info', $server_info);
+                $this->view->set('traffic_display', $this->trafficDisplay($server_info));
             }
         }
 
@@ -5110,14 +5056,6 @@ class VirtfusionDirectProvisioningMod extends Module
 
         $this->view->set('message', $message);
         $this->view->set('action_result', $action_result);
-        $this->view->set(
-            'storage_mismatch',
-            $this->storageMismatch($row, $package, $service, $server_info)
-        );
-        $this->view->set(
-            'support_ticket_url',
-            $this->base_uri . 'plugin/support_manager/client_tickets/departments/'
-        );
         $this->view->set('service_fields', $service_fields);
         $this->view->set('package', $package);
         $this->view->set('is_admin', false);
@@ -5146,7 +5084,7 @@ class VirtfusionDirectProvisioningMod extends Module
         $message = null;
         $action_result = null;
         $server_info = null;
-        $row = $this->getModuleRow();
+        $row = $this->serviceRow($service, $package);
         $post = !empty($post) ? $post : $_POST;
         $json_response = $this->manageJsonResponseType($get ?? [], $post ?? []);
         $action = $post['action'] ?? null;
@@ -5159,10 +5097,10 @@ class VirtfusionDirectProvisioningMod extends Module
             $server_info = $this->getRemoteServerInfo(
                 $row,
                 $service_fields->virtfusion_server_id,
-                $include_management_data
+                $include_management_data,
+                $json_response === 'state' ? ($get['vf_build_after'] ?? $_GET['vf_build_after'] ?? null) : null
             );
             if ($server_info) {
-                $server_info = $this->applyIpv6ServiceCapability($service_fields, $server_info);
                 $service_fields = $this->reconcileServiceMainIpv4(
                     $service,
                     $package,
@@ -5170,16 +5108,22 @@ class VirtfusionDirectProvisioningMod extends Module
                     $server_info
                 );
                 $this->view->set('server_info', $server_info);
+                $this->view->set('traffic_display', $this->trafficDisplay($server_info));
             }
         }
 
         if ($json_response === 'state') {
             $this->emitManageJson(
-                ['ok' => $server_info !== null, 'state' => $this->manageStatePayload($server_info, $service_fields)],
+                ['ok' => $server_info !== null, 'state' => $this->manageStatePayload($server_info, $service_fields, true)],
                 $server_info !== null ? 200 : 502
             );
         }
 
+        if (!empty($post) && !$row) {
+            $this->Input->setErrors(['api' => ['response' => Language::_(
+                'VirtfusionDirectProvisioningMod.!error.module_row.missing', true
+            )]]);
+        }
         if (!empty($post) && $row) {
             if (!$this->serverAllowsAction($server_info, $action)) {
                 $error = !empty($server_info->has_active_tasks)
@@ -5191,21 +5135,23 @@ class VirtfusionDirectProvisioningMod extends Module
                 $message = null;
             } elseif ($action === 'refresh_state') {
                 $message = Language::_('VirtfusionDirectProvisioningMod.tabManage.state_refreshed', true);
+            } elseif ($action === 'set_primary_ipv4') {
+                $error = $this->setPrimaryIpv4($package, $service, $post);
+                if ($error) {
+                    $this->Input->setErrors(['api' => ['response' => $error]]);
+                } else {
+                    $message = Language::_('VirtfusionDirectProvisioningMod.ipAddresses.primary_updated', true);
+                }
             } elseif ($action === 'remove_ip') {
                 $error = $this->removeIPAddress($package, $service, $post, false);
                 if ($error) {
                     $this->Input->setErrors(['api' => ['response' => $error]]);
                 } else {
-                    $service_fields = $this->refreshServiceNetworkFields($service, $package, $service_fields);
                     $message = Language::_('VirtfusionDirectProvisioningMod.ipAddresses.removed', true);
                 }
             } elseif (property_exists($service_fields, 'virtfusion_server_id')) {
                 if (is_numeric($service_fields->virtfusion_server_id)) {
-                    $api = $this->getApiFromRow($row);
-
-                    $api->loadCommand('virtfusion_server');
-
-                    $server_api = new VirtfusionServer($api);
+                    $server_api = $this->getServerApiFromRow($row);
                     $result = $this->handleServerAction(
                         $row,
                         $server_api,
@@ -5240,10 +5186,10 @@ class VirtfusionDirectProvisioningMod extends Module
             ]);
         }
 
-        if (in_array($action ?? null, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild'], true)) {
+        if ($row && !empty($service_fields->virtfusion_server_id)
+            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip', 'set_primary_ipv4'], true)) {
             $refreshed_server_info = $this->getRemoteServerInfo($row, $service_fields->virtfusion_server_id);
             if ($refreshed_server_info) {
-                $refreshed_server_info = $this->applyIpv6ServiceCapability($service_fields, $refreshed_server_info);
                 $server_info = $refreshed_server_info;
             }
             if (in_array($action, ['build', 'rebuild'], true)
@@ -5253,6 +5199,7 @@ class VirtfusionDirectProvisioningMod extends Module
             }
             if ($server_info) {
                 $this->view->set('server_info', $server_info);
+                $this->view->set('traffic_display', $this->trafficDisplay($server_info));
             }
         }
 
@@ -5268,16 +5215,12 @@ class VirtfusionDirectProvisioningMod extends Module
                 'errors' => $error_messages,
                 'message' => empty($error_messages) ? $message : null,
                 'feedback' => empty($error_messages) ? $this->renderManageActionResult($action_result) : '',
-                'state' => $this->manageStatePayload($server_info, $service_fields)
+                'state' => $this->manageStatePayload($server_info, $service_fields, true)
             ]);
         }
 
         $this->view->set('message', $message);
         $this->view->set('action_result', $action_result);
-        $this->view->set(
-            'storage_mismatch',
-            $this->storageMismatch($row, $package, $service, $server_info)
-        );
         $this->view->set('service_fields', $service_fields);
         $this->view->set('package', $package);
         $this->view->set('is_admin', true);
@@ -5340,189 +5283,9 @@ class VirtfusionDirectProvisioningMod extends Module
         die();
     }
 
-    private function removeIPAddress($package, $service, $post, $client = false)
-    {
-        Loader::loadModels($this, ['Invoices', 'Services', 'ServiceChanges']);
-
-        if ($client) {
-            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_forbidden', true);
-        }
-
-        $service_fields = $this->normalizeLegacyServiceFields($this->serviceFieldsToObject($service->fields));
-        $module_row = $this->getModuleRow($service->module_row_id ?? null) ?: $this->getModuleRow();
-        $ip_to_remove = trim((string) ($post['ip_address'] ?? ''));
-
-        if (!$module_row || empty($service_fields->virtfusion_server_id) || $ip_to_remove === '') {
-            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_invalid', true);
-        }
-
-        $server_api = $this->getServerApiFromRow($module_row);
-        $remote_request = $server_api->get($service_fields->virtfusion_server_id);
-        if (!$this->apiRequestSucceeded($remote_request, [200])) {
-            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_failed', true);
-        }
-
-        $remote_data = json_decode($remote_request['response']);
-        $remote_addresses = [];
-        foreach (($remote_data->data->network->interfaces[0]->ipv4 ?? []) as $ip) {
-            if (!empty($ip->address)) {
-                $remote_addresses[] = $ip->address;
-            }
-        }
-        $remote_addresses = $this->orderIpv4Addresses(
-            $remote_addresses,
-            $service_fields->{self::PRIMARY_IPV4_FIELD} ?? null
-        );
-        $address_groups = $this->ipv4AddressGroups((object) [
-            self::PRIMARY_IPV4_FIELD => $remote_addresses[0] ?? '',
-            self::SECONDARY_IPV4_FIELD => implode(',', array_slice($remote_addresses, 1))
-        ], $package);
-        if (!in_array($ip_to_remove, $address_groups['all'], true)) {
-            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_invalid', true);
-        }
-
-        $target_option = null;
-        foreach (($service->options ?? []) as $option) {
-            if (!in_array($option->option_name ?? null, ['ipv4', self::ADDITIONAL_IPV4_OPTION], true)) {
-                continue;
-            }
-            if (!$target_option || $option->option_name === self::ADDITIONAL_IPV4_OPTION) {
-                $target_option = $option;
-            }
-        }
-
-        $request = $server_api->removeIpv4($service_fields->virtfusion_server_id, [$ip_to_remove]);
-        $success = $this->apiRequestSucceeded($request, [204]);
-        $this->log($module_row->meta->hostname . '| remove ipv4', serialize($request), 'output', $success);
-        if (!$success) {
-            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_failed', true);
-        }
-
-        $new_addresses = $this->orderIpv4Addresses(
-            array_values(array_diff($address_groups['all'], [$ip_to_remove])),
-            $ip_to_remove === ($address_groups['main'][0] ?? null)
-                ? null
-                : ($address_groups['main'][0] ?? null)
-        );
-        $new_groups = $this->ipv4AddressGroups((object) [
-            self::PRIMARY_IPV4_FIELD => $new_addresses[0] ?? '',
-            self::SECONDARY_IPV4_FIELD => implode(',', array_slice($new_addresses, 1))
-        ], $package);
-        $new_extra_ips = $new_groups['extra'];
-        $new_total = count($new_addresses);
-        foreach ([
-            self::PRIMARY_IPV4_FIELD => $new_addresses[0] ?? '',
-            self::SECONDARY_IPV4_FIELD => implode(',', array_slice($new_addresses, 1))
-        ] as $key => $value) {
-            $this->Services->editField($service->id, [
-                'key' => $key,
-                'value' => $value,
-                'encrypted' => false
-            ]);
-        }
-        if (!$this->Services->errors()) {
-            $this->Record->from('service_fields')
-                ->where('service_id', '=', $service->id)
-                ->where('key', 'in', self::LEGACY_NETWORK_FIELDS)
-                ->delete();
-        }
-
-        if ($target_option) {
-            $options = [];
-            foreach (($service->options ?? []) as $option) {
-                $value = ($option->option_type ?? null) === 'quantity'
-                    ? ($option->qty ?? 0)
-                    : ($option->value ?? $option->option_value ?? '');
-                if ((int) $option->option_id === (int) $target_option->option_id) {
-                    $value = $target_option->option_name === self::ADDITIONAL_IPV4_OPTION
-                        ? max(0, count($new_extra_ips))
-                        : $new_total;
-                }
-                $options[$option->option_id] = $value;
-            }
-
-            $invoice_vars = $this->getIpChangeInvoiceVars($service, $options);
-            if (!empty($invoice_vars)) {
-                $this->Invoices->add($invoice_vars);
-            }
-
-            $edit_vars = [
-                'virtfusion_server_id' => $service_fields->virtfusion_server_id,
-                'configoptions' => $options,
-                'use_module' => 'false'
-            ];
-            $this->Services->edit($service->id, $edit_vars);
-        }
-
-        if ($this->Services->errors()) {
-            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.update_failed', true);
-        }
-
-        return '';
-    }
-
-    /**
-     * Gets the invoice lines for an ip change
-     *
-     * @param stdClass $service An object representing a service
-     * @param array $options A list of configurable options including extra IPs
-     * @return array A list of invoice vars
-     */
-    private function getIpChangeInvoiceVars($service, array $options)
-    {
-        $items = [];
-        $serviceChange = $this->ServiceChanges->getPresenter(
-            $service->id,
-            ['configoptions' => $options, 'pricing_id' => $service->pricing_id, 'qty' => $service->qty]
-        );
-        if (!$serviceChange) {
-            return [];
-        }
-
-        // Setup line items from each of the presenter's items
-        foreach ($serviceChange->items() as $item) {
-            // Tax has to be deconstructed since the presenter's tax amounts
-            // cannot be passed along
-            $items[] = [
-                'qty' => $item->qty,
-                'amount' => $item->price,
-                'description' => $item->description,
-                'tax' => !empty($item->taxes)
-            ];
-        }
-
-        // Add a line item for each discount amount
-        foreach ($serviceChange->discounts() as $discount) {
-            // The total discount is the negated total
-            $items[] = [
-                'qty' => 1,
-                'amount' => (-1 * $discount->total),
-                'description' => $discount->description,
-                'tax' => false
-            ];
-        }
-
-        $invoice_vars = [];
-        $total = $serviceChange->totals()->total;
-        if ($total > 0) {
-            // Invoice the service change
-            $invoice_vars = [
-                'client_id' => $service->client_id,
-                'date_billed' => date('c'),
-                'date_due' => date('c'),
-                'currency' => $service->package_pricing->currency,
-                'lines' => $items
-            ];
-        }
-
-        return $invoice_vars;
-    }
-
     private function updateTraffic($module_row, $service_fields, $package, $additional_traffic)
     {
-        $api = $this->getApiFromRow($module_row);
-        $api->loadCommand('virtfusion_server');
-        $server_api = new VirtfusionServer($api);
+        $server_api = $this->getServerApiFromRow($module_row);
 
         $vf_server_request = $server_api->get($service_fields->virtfusion_server_id);
         $vf_pkg_request = $server_api->getPkg($package->meta->package_id);
@@ -5537,13 +5300,15 @@ class VirtfusionDirectProvisioningMod extends Module
 
         $vf_server_data = json_decode($vf_server_request['response']);
         $vf_pkg_data = json_decode($vf_pkg_request['response']);
-        $package_traffic = (int) ($vf_pkg_data->data->traffic ?? 0);
-        $additional_traffic = (int)($additional_traffic ?? 0);
+        $target = $this->trafficAllowance($vf_pkg_data->data->traffic ?? null, $additional_traffic);
+        if ($target === null || $target > 999999999) {
+            return ['errors' => ['err_msg' => Language::_('VirtfusionDirectProvisioningMod.!error.package.target', true)]];
+        }
 
         return $this->updatePrimaryTraffic(
             $module_row,
             $service_fields,
-            $package_traffic + $additional_traffic,
+            $target,
             $vf_server_data
         );
     }
@@ -5558,9 +5323,7 @@ class VirtfusionDirectProvisioningMod extends Module
             ];
         }
 
-        $api = $this->getApiFromRow($module_row);
-        $api->loadCommand('virtfusion_server');
-        $server_api = new VirtfusionServer($api);
+        $server_api = $this->getServerApiFromRow($module_row);
         $server_id = $service_fields->virtfusion_server_id;
 
         if ($server_data === null) {
@@ -5576,8 +5339,8 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         $traffic = (int) $traffic;
-        $current_traffic = (int) ($server_data->data->settings->resources->traffic ?? 0);
-        if ($current_traffic === $traffic) {
+        $current_traffic = $server_data->data->settings->resources->traffic ?? null;
+        if (is_numeric($current_traffic) && (int) $current_traffic === $traffic) {
             return ['errors' => ['err_msg' => '']];
         }
 
@@ -5585,7 +5348,7 @@ class VirtfusionDirectProvisioningMod extends Module
         $success = $this->apiRequestSucceeded($response, [200, 201, 204]);
         $this->log(
             $module_row->meta->hostname . '| modify traffic',
-            serialize($response),
+            $this->httpSummary($response),
             'output',
             $success
         );
@@ -5599,6 +5362,35 @@ class VirtfusionDirectProvisioningMod extends Module
         ];
     }
 
+    private function validStorageTarget($service, $value)
+    {
+        $old = $this->getServiceConfigOptionValue($service, 'storage');
+        if ($this->configOptionValuesEqual($old, $value)) {
+            return true;
+        }
+        // Only compare purchased options. A larger disk can include a provider bonus.
+        return !is_bool($value) && filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false
+            && (!is_numeric($old) || (int) $value >= (int) $old);
+    }
+
+    private function primaryDiskPlan($disk, int $target)
+    {
+        if (($disk->primary ?? null) !== true || ($disk->drive ?? null) !== 'a'
+            || !is_int($disk->sizeGb ?? null) || $disk->sizeGb < 1) {
+            return 'blocked';
+        }
+        if (isset($disk->pending)) {
+            $pending = $disk->pending;
+            if (($pending->action ?? '') !== 'storage.increase'
+                || !in_array($pending->state ?? '', ['queued', 'running'], true)
+                || !is_int($pending->newSizeGb ?? null) || $pending->newSizeGb < $target) {
+                return 'blocked';
+            }
+            return 'queued';
+        }
+        return $disk->sizeGb >= $target ? 'satisfied' : 'grow';
+    }
+
     private function applyJournaledResourceOptions(
         $module_row,
         $service,
@@ -5607,8 +5399,8 @@ class VirtfusionDirectProvisioningMod extends Module
         array $config_options
     ) {
         $requested = array_intersect_key(
-            $config_options,
-            array_flip(['traffic', self::ADDITIONAL_TRAFFIC_OPTION, 'memory', 'cpuCores'])
+            array_filter($config_options, static fn($value) => $value !== null && $value !== ''),
+            array_flip(['traffic', self::ADDITIONAL_TRAFFIC_OPTION, 'memory', 'cpuCores', 'storage'])
         );
         if (empty($requested) || empty($service_fields->virtfusion_server_id)) {
             return ['service_fields' => [], 'errors' => ['err_msg' => '']];
@@ -5657,8 +5449,13 @@ class VirtfusionDirectProvisioningMod extends Module
                     ];
                 }
                 $package_data = json_decode((string) $package_request['response']);
-                $targets['traffic'] = (int) ($package_data->data->traffic ?? 0)
-                    + (int) $requested[self::ADDITIONAL_TRAFFIC_OPTION];
+                $targets['traffic'] = $this->trafficAllowance(
+                    $package_data->data->traffic ?? null, $requested[self::ADDITIONAL_TRAFFIC_OPTION]
+                );
+                if ($targets['traffic'] === null) {
+                    return ['service_fields' => [], 'errors' => ['err_msg' =>
+                        Language::_('VirtfusionDirectProvisioningMod.!error.package.target', true)]];
+                }
             }
             if (isset($targets['traffic']) && $targets['traffic'] > 999999999) {
                 return [
@@ -5674,6 +5471,22 @@ class VirtfusionDirectProvisioningMod extends Module
             if (array_key_exists('cpuCores', $requested) && $requested['cpuCores'] !== '') {
                 $targets['cpuCores'] = (int) $requested['cpuCores'];
             }
+            if (isset($requested['storage'])) {
+                if (!$this->validStorageTarget($service, $requested['storage']) || (int) $requested['storage'] < 1) {
+                    return ['service_fields' => [], 'errors' => ['err_msg' =>
+                        Language::_('VirtfusionDirectProvisioningMod.!error.storage.downgrade', true)]];
+                }
+                $target = (int) $requested['storage'];
+                $disk = $this->toolsData($server_api->getPrimaryDisk($server_id));
+                $plan = $this->primaryDiskPlan($disk, $target);
+                if ($plan === 'blocked') {
+                    return ['service_fields' => [], 'errors' => ['err_msg' =>
+                        Language::_('VirtfusionDirectProvisioningMod.!error.storage.pending', true)]];
+                }
+                $targets['storage'] = $target;
+                // Reuse an accepted target on retry. Never write the queued size to the displayed capacity.
+                $current->storage = $plan === 'grow' ? $disk->sizeGb : $target;
+            }
             ksort($targets);
 
             $fingerprint = hash('sha256', json_encode([
@@ -5686,9 +5499,9 @@ class VirtfusionDirectProvisioningMod extends Module
                 $service->id,
                 self::RESOURCE_CHANGE_OPERATION_FIELD
             );
-            if ($operation
+            if ($operation === false || ($operation
                 && ($operation['fingerprint'] ?? null) !== $fingerprint
-                && ($operation['status'] ?? null) !== 'completed') {
+                && ($operation['status'] ?? null) !== 'completed')) {
                 return [
                     'service_fields' => [],
                     'errors' => [
@@ -5722,7 +5535,7 @@ class VirtfusionDirectProvisioningMod extends Module
             }
 
             $updated_fields = [];
-            foreach (['traffic', 'memory', 'cpuCores'] as $resource) {
+            foreach (['traffic', 'memory', 'cpuCores', 'storage'] as $resource) {
                 if (!array_key_exists($resource, $targets)) {
                     continue;
                 }
@@ -5755,13 +5568,18 @@ class VirtfusionDirectProvisioningMod extends Module
                 } elseif ($resource === 'memory') {
                     $request = $server_api->modifyMemory($server_id, $target_value);
                     $success = $this->apiRequestSucceeded($request, [201]);
+                } elseif ($resource === 'storage') {
+                    $request = $server_api->growPrimaryDisk($server_id, $target_value);
+                    $disk = json_decode((string) ($request['response'] ?? ''))->data ?? null;
+                    $success = $this->apiRequestSucceeded($request, [202])
+                        && in_array($this->primaryDiskPlan($disk, $target_value), ['queued', 'satisfied'], true);
                 } else {
                     $request = $server_api->modifyCpuCores($server_id, $target_value);
                     $success = $this->apiRequestSucceeded($request, [201]);
                 }
                 $this->log(
                     $module_row->meta->hostname . '| modify ' . $resource,
-                    serialize($request),
+                    $this->httpSummary($request),
                     'output',
                     $success
                 );
@@ -5824,7 +5642,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 ];
             }
 
-            return ['service_fields' => $updated_fields, 'errors' => ['err_msg' => '']];
+            return ['service_fields' => $updated_fields, 'errors' => ['err_msg' => ''], 'completed' => true];
         } finally {
             $this->releaseOperationLock($lock);
         }
@@ -5850,7 +5668,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
             if ($backup_plan_id !== '' && is_numeric($backup_plan_id)) {
                 $request = $server_api->setBackupPlan($server_id, $backup_plan_id);
-                $this->log($module_row->meta->hostname . '| backup plan', serialize($request), 'output', in_array($request['info']['http_code'], [200, 201, 204]));
+                $this->log($module_row->meta->hostname . '| backup plan', $this->httpSummary($request), 'output', in_array($request['info']['http_code'], [200, 201, 204]));
 
                 if (!in_array($request['info']['http_code'], [200, 201, 204])) {
                     $err_msg = 'There was an error while updating the backup plan.';
@@ -5865,7 +5683,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
             if ($percent !== '' && is_numeric($percent)) {
                 $request = $server_api->modifyCpuThrottle($server_id, ['percent' => (int) $percent]);
-                $this->log($module_row->meta->hostname . '| cpu throttle', serialize($request), 'output', in_array($request['info']['http_code'], [200, 201, 204]));
+                $this->log($module_row->meta->hostname . '| cpu throttle', $this->httpSummary($request), 'output', in_array($request['info']['http_code'], [200, 201, 204]));
 
                 if (!in_array($request['info']['http_code'], [200, 201, 204])) {
                     $err_msg = 'There was an error while updating CPU throttle.';
@@ -5878,181 +5696,6 @@ class VirtfusionDirectProvisioningMod extends Module
         return [
             'service_fields' => $updated_fields,
             'errors' => ['err_msg' => $err_msg]
-        ];
-    }
-
-    /**
-     *
-     *
-     * @param stdClass $service_fields A stdClass object representing the current service_fields
-     * @param array $vars An array of user supplied info to satisfy the request
-     * @return null
-     */
-    private function adjustIpAddresses($module_row, $service_fields, $vars, $package)
-    {
-        $edit_qty = 0;
-        $new_extra_ips = [];
-        $err_msg = '';
-
-        $has_ipv4_change = (isset($vars['configoptions']['ipv4'])
-                && $vars['configoptions']['ipv4'] !== '')
-            || (isset($vars['configoptions'][self::ADDITIONAL_IPV4_OPTION])
-                && $vars['configoptions'][self::ADDITIONAL_IPV4_OPTION] !== '');
-        if (!$has_ipv4_change) {
-            return [
-                'service_fields' => $service_fields,
-                'errors' => ['err_msg' => '']
-            ];
-        }
-
-        // Get and load api
-        $api = $this->getApiFromRow($module_row);
-        $api->loadCommand('virtfusion_server');
-        $server_api = new VirtfusionServer($api);
-
-        // Prefer the current remote assignment so a stale Blesta snapshot does
-        // not cause duplicate additions or incorrect removals.
-        $remote_request = $server_api->get($service_fields->virtfusion_server_id);
-        if ($this->apiRequestSucceeded($remote_request, [200])) {
-            $remote_data = json_decode($remote_request['response']);
-            $remote_addresses = [];
-            foreach (($remote_data->data->network->interfaces[0]->ipv4 ?? []) as $ip) {
-                if (!empty($ip->address)) {
-                    $remote_addresses[] = $ip->address;
-                }
-            }
-            if (!empty($remote_addresses)) {
-                $remote_addresses = $this->orderIpv4Addresses(
-                    $remote_addresses,
-                    $service_fields->{self::PRIMARY_IPV4_FIELD} ?? null
-                );
-                $service_fields->{self::PRIMARY_IPV4_FIELD} = $remote_addresses[0];
-                $service_fields->{self::SECONDARY_IPV4_FIELD} = implode(',', array_slice($remote_addresses, 1));
-            }
-        }
-
-        $address_groups = $this->ipv4AddressGroups($service_fields, $package);
-        $extra_ips = $address_groups['extra'];
-        $current_qty = count($extra_ips);
-
-        $base_qty = max(1, (int) ($package->meta->default_ipv4 ?? 1));
-        $current_total = max($base_qty, count($address_groups['all']));
-
-        // The ipv4 configurable option is the absolute API quantity. Convert
-        // it to the additional-address count used by the IP management UI.
-        $edit_total = $current_total;
-        if (isset($vars['configoptions']['ipv4']) && $vars['configoptions']['ipv4'] !== '') {
-            $edit_total = (int) $vars['configoptions']['ipv4'];
-        } elseif (isset($vars['configoptions'][self::ADDITIONAL_IPV4_OPTION])
-            && $vars['configoptions'][self::ADDITIONAL_IPV4_OPTION] !== '') {
-            $edit_total = $base_qty + (int) $vars['configoptions'][self::ADDITIONAL_IPV4_OPTION];
-        }
-        if ($edit_total < $base_qty) {
-            return [
-                'service_fields' => $service_fields,
-                'errors' => [
-                    'err_msg' => Language::_('VirtfusionDirectProvisioningMod.!error.configoption.ipv4.package_minimum', true)
-                ]
-            ];
-        }
-        $edit_qty = max(0, $edit_total - $base_qty);
-
-        if ($current_qty < $edit_qty) {
-            $diff_qty = $edit_qty - $current_qty;
-
-            $request = $server_api->addIpv4Qty($service_fields->virtfusion_server_id, $diff_qty);
-            $this->log($module_row->meta->hostname, serialize($request), 'output', $request['info']['http_code'] == '200');
-            $response = json_decode($request['response'], true);
-
-            if ($request['info']['http_code'] != '200') {
-                $err_msg = 'There was an error while adding IP Addresses';
-            } else {
-                $new_extra_ips = array_merge($extra_ips, $response['data']);
-            }
-        } elseif ($current_qty > $edit_qty) {
-            $diff_qty = $current_qty - $edit_qty;
-            $ips_to_remove = array_slice($extra_ips, -$diff_qty);
-            $new_extra_ips = array_values(array_diff($extra_ips, $ips_to_remove));
-
-            $request = $server_api->removeIpv4($service_fields->virtfusion_server_id, $ips_to_remove);
-            $this->log($module_row->meta->hostname, serialize($request), 'output', $request['info']['http_code'] == '204');
-            if ($request['info']['http_code'] != '204') {
-                $err_msg = 'There was an error while removing IP Addresses';
-            }
-        }
-
-        if (empty($err_msg) && $current_qty != $edit_qty) {
-            $new_addresses = array_merge(
-                array_slice($address_groups['all'], 0, $base_qty),
-                array_values($new_extra_ips)
-            );
-            $service_fields->{self::PRIMARY_IPV4_FIELD} = $new_addresses[0] ?? '';
-            $service_fields->{self::SECONDARY_IPV4_FIELD} = implode(',', array_slice($new_addresses, 1));
-        }
-
-        return [
-            'service_fields' => $service_fields,
-            'errors' => [
-                'err_msg' => $err_msg
-            ]
-        ];
-    }
-
-    /**
-     * Compares the storage included by the service with the disk provisioned in
-     * VirtFusion. A configurable storage value overrides the package default.
-     *
-     * @param stdClass|null $module_row A stdClass object representing the module row
-     * @param stdClass $package A stdClass object representing the current package
-     * @param stdClass $service A stdClass object representing the current service
-     * @param stdClass|null $server_info A stdClass object from getRemoteServerInfo(), if available
-     * @return stdClass|null Expected and actual storage when they differ
-     */
-    private function storageMismatch($module_row, $package, $service, $server_info = null)
-    {
-        if (!$server_info || !is_numeric($server_info->disk ?? null)) {
-            return null;
-        }
-
-        $expected_storage = $this->getServiceConfigOptionValue($service, 'storage');
-        if (!is_numeric($expected_storage)) {
-            $package_id = $package->meta->package_id ?? null;
-            if (!$module_row || !is_numeric($package_id)) {
-                return null;
-            }
-
-            try {
-                $package_request = $this->getServerApiFromRow($module_row)->getPkg($package_id);
-                if (!$this->apiRequestSucceeded($package_request, [200])) {
-                    return null;
-                }
-
-                $package_data = json_decode((string) ($package_request['response'] ?? ''));
-                $expected_storage = $package_data->data->primaryStorage ?? null;
-            } catch (Throwable $e) {
-                $this->log(
-                    ($module_row->meta->hostname ?? 'virtfusion') . '| storage package lookup',
-                    get_class($e),
-                    'output',
-                    false
-                );
-                return null;
-            }
-        }
-
-        if (!is_numeric($expected_storage)) {
-            return null;
-        }
-
-        $expected_storage = (int) $expected_storage;
-        $actual_storage = (int) $server_info->disk;
-        if ($expected_storage === $actual_storage) {
-            return null;
-        }
-
-        return (object) [
-            'expected' => $expected_storage,
-            'actual' => $actual_storage
         ];
     }
 
@@ -6086,7 +5729,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
         // determine if we can add more IPs
         foreach (($service->options ?? []) as $option) {
-            if (in_array($option->option_name, ['ipv4', self::ADDITIONAL_IPV4_OPTION], true)) {
+            if (in_array($option->option_name, ['ipv4', self::ADDITIONAL_IPV4_OPTION, 'additional_num_ips'], true)) {
                 $option_addable = $option->option_addable;
             }
         }
@@ -6097,7 +5740,7 @@ class VirtfusionDirectProvisioningMod extends Module
         $option_editable = !$client;
         if ($client) {
             foreach (($service->options ?? []) as $option) {
-                if (in_array($option->option_name, ['ipv4', self::ADDITIONAL_IPV4_OPTION], true)) {
+                if (in_array($option->option_name, ['ipv4', self::ADDITIONAL_IPV4_OPTION, 'additional_num_ips'], true)) {
                     $option_editable = ($option->option_editable == 1);
                     break;
                 }
@@ -6132,7 +5775,7 @@ class VirtfusionDirectProvisioningMod extends Module
      */
     public function getClientServiceInfo($service, $package)
     {
-        $row = $this->getModuleRow();
+        $row = $this->serviceRow($service, $package);
 
         // Load the view into this object, so helpers can be automatically added to the view
         $this->view = new View(
@@ -6155,7 +5798,10 @@ class VirtfusionDirectProvisioningMod extends Module
             $this->view->set(
                 'traffic_block_size',
                 isset($service_fields->virtfusion_traffic_block_gb)
-                    ? $this->formatTrafficBlockSize($service_fields->virtfusion_traffic_block_gb)
+                    ? $this->formatTrafficBlockSize(
+                        $service_fields->virtfusion_traffic_block_gb,
+                        $this->trafficBytesPerGb($service_fields->virtfusion_traffic_block_unit ?? null)
+                    )
                     : null
             );
         }
@@ -6168,6 +5814,7 @@ class VirtfusionDirectProvisioningMod extends Module
         Loader::loadModels($this, ['PackageOptions']);
         $always_hidden_ids = [];
         $always_hidden_names = [
+            'virtfusion-os_template',
             'autoBuild',
             'operatingSystemId',
             'sshKeys',
@@ -6178,6 +5825,7 @@ class VirtfusionDirectProvisioningMod extends Module
         ];
         $create_only_names = [
             'hypervisorId',
+            'dynamic_hypervisor_group_id',
             self::NETWORK_SPEED_OPTION,
             'networkSpeedInbound',
             'networkSpeedOutbound',
@@ -6251,7 +5899,6 @@ class VirtfusionDirectProvisioningMod extends Module
             return $fields;
         }
 
-        $normalized_vars = $this->normalizeLegacyServiceFields($vars ?: new stdClass());
         $hidden_options = $this->provisioningOptionVisibilityHtml($package->id, true);
 
         // Set the Server ID field
@@ -6264,26 +5911,6 @@ class VirtfusionDirectProvisioningMod extends Module
             )
         );
         $fields->setField($server_id);
-
-        $ipv6_available = $this->serviceHasIpv6($normalized_vars);
-        $ipv6 = $fields->label(
-            Language::_('VirtfusionDirectProvisioningMod.service_fields.ipv6', true),
-            'virtfusion_direct_provisioning_mod_service_ipv6'
-        );
-        $ipv6->attach($fields->fieldSelect(
-            self::IPV6_AVAILABLE_FIELD,
-            [
-                '1' => Language::_('VirtfusionDirectProvisioningMod.ipv6_options.yes', true),
-                '0' => Language::_('VirtfusionDirectProvisioningMod.ipv6_options.no', true)
-            ],
-            $ipv6_available ? '1' : '0',
-            ['id' => 'virtfusion_direct_provisioning_mod_service_ipv6']
-        ));
-        $ipv6->attach($fields->tooltip(
-            Language::_('VirtfusionDirectProvisioningMod.service_fields.ipv6.help_text', true),
-            'virtfusion_direct_provisioning_mod_service_ipv6'
-        ));
-        $fields->setField($ipv6);
 
         $fields->setHtml($hidden_options);
 
@@ -6348,12 +5975,13 @@ class VirtfusionDirectProvisioningMod extends Module
                 'virtfusion_server_id',
                 'virtfusion_hostname',
                 'virtfusion_password',
-                self::IPV6_AVAILABLE_FIELD,
+                'virtfusion_ipv6_available',
                 self::PRIMARY_IPV4_FIELD,
                 self::SECONDARY_IPV4_FIELD,
                 'virtfusion_ipv6_cidr',
                 'virtfusion_parent_server_id',
                 'virtfusion_traffic_block_gb',
+                'virtfusion_traffic_block_unit',
                 'virtfusion_traffic_block_month',
                 'virtfusion_traffic_block_start',
                 'virtfusion_traffic_block_end',

@@ -306,6 +306,11 @@ $vf_build_password = (string) ($action_result['password'] ?? '');
     role="status"
     hidden
     data-vf-build-progress
+    data-vf-build-after="<?php echo isset($action_result['build_after']) && $action_result['build_after'] !== null && $action_result['build_after'] !== '' ? (int) $action_result['build_after'] : ''; ?>"
+    data-vf-previous-failed="<?php echo !empty($action_result['previous_failed']) ? 'true' : 'false'; ?>"
+    data-vf-previous-built="<?php echo $this->Html->safe((string) ($action_result['previous_built'] ?? '')); ?>"
+    data-vf-failed-title="<?php echo $this->Html->safe(Language::_('VirtfusionDirectProvisioningMod.build_progress.failed', true)); ?>"
+    data-vf-failed-hint="<?php echo $this->Html->safe(Language::_('VirtfusionDirectProvisioningMod.build_progress.failed_hint', true)); ?>"
     data-vf-manage-overlay
     data-vf-action-overlay
     data-vf-complete-title="<?php echo $this->Html->safe(Language::_($vf_build_is_reinstall
@@ -324,7 +329,7 @@ $vf_build_password = (string) ($action_result['password'] ?? '');
                             : 'VirtfusionDirectProvisioningMod.build_progress.installing'); ?>
                     </h5>
                 </div>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-vf-build-close data-vf-build-complete hidden aria-label="Close">&times;</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-vf-build-close aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
                 <p class="mb-3" data-vf-build-message>
@@ -359,7 +364,7 @@ $vf_build_password = (string) ($action_result['password'] ?? '');
                     <i class="fas fa-sync-alt" aria-hidden="true"></i>
                     <?php $this->_('VirtfusionDirectProvisioningMod.build_progress.refresh'); ?>
                 </button>
-                <button type="button" class="btn btn-secondary" data-vf-build-close data-vf-build-complete hidden>
+                <button type="button" class="btn btn-secondary" data-vf-build-close>
                     <?php $this->_('VirtfusionDirectProvisioningMod.action_result.close'); ?>
                 </button>
             </div>
@@ -789,7 +794,30 @@ $vf_build_password = (string) ($action_result['password'] ?? '');
             body: disableData,
             credentials: 'same-origin',
             headers: {'X-Requested-With': 'XMLHttpRequest'}
-        }).catch(function () {});
+        }).then(function (response) {
+            if (!response.ok) {
+                throw new Error();
+            }
+            return response.json();
+        }).then(function (data) {
+            if (!data || data.ok !== true) {
+                throw new Error();
+            }
+        }).catch(function () {
+            disableRequested = false;
+            var retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'btn btn-warning mb-2';
+            retry.textContent = <?php echo json_encode(Language::_('VirtfusionDirectProvisioningMod.vnc.retry_disable', true)); ?>;
+            retry.addEventListener('click', function () {
+                retry.remove();
+                disableVnc();
+            });
+            var root = document.querySelector('[data-vf-refresh-url]');
+            if (root) {
+                root.prepend(retry);
+            }
+        });
     }
 
     function hideModal() {

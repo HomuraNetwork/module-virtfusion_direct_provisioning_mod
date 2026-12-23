@@ -2,6 +2,11 @@
 
 class Module
 {
+    public function getClientServiceTabs($service)
+    {
+        return $this->getClientTabs($service->package);
+    }
+
     public function log()
     {
     }
@@ -33,6 +38,8 @@ class Language
 
 class Loader
 {
+    public static function loadHelpers() {}
+
     public static function loadModels()
     {
     }
@@ -105,6 +112,14 @@ class FakeTaskServerApi
                             'pending' => [[
                                 'id' => 126,
                                 'action' => 'Memory Update (2048MB => 1024MB)'
+                            ], [
+                                'id' => 127,
+                                'action' => 'Finished disk task',
+                                'complete' => true
+                            ], [
+                                'id' => 128,
+                                'action' => 'Failed disk task',
+                                'failed' => true
                             ]]
                         ]
                     ]
@@ -135,6 +150,11 @@ class FakeTaskServerApi
 class FakeLiveServerApi
 {
     public $ipv6Enabled = true;
+    public $interfaceEnabled = true;
+    public $bytesPerGb = 1000000000;
+    public $serverBytesPerGb = 1000000000;
+    public $direction = 1;
+    public $trafficLimit = 2000;
 
     public function get($server_id, $detailed = false)
     {
@@ -158,15 +178,18 @@ class FakeLiveServerApi
                         'backupPlan' => 0
                     ],
                     'traffic' => [
+                        'bytesPerGb' => $this->serverBytesPerGb,
                         'public' => [
+                            'policy' => ['direction' => $this->direction],
                             'currentPeriod' => [
                                 'limit' => 2500,
-                                'end' => '2026-08-31T23:59:59+00:00'
+                                'end' => gmdate('Y-m-d', time() + 86400) . 'T12:00:00+00:00'
                             ]
                         ]
                     ],
                     'network' => [
                         'interfaces' => [[
+                            'enabled' => $this->interfaceEnabled,
                             'mac' => '00:11:22:33:44:55',
                             'ipv4' => [[
                                 'address' => '192.0.2.42',
@@ -212,13 +235,14 @@ class FakeLiveServerApi
             'info' => ['http_code' => 200],
             'response' => json_encode([
                 'data' => [
+                    'trafficBytesPerGb' => $this->bytesPerGb,
                     'monthly' => [[
-                        'start' => '2026-08-01T00:00:00+00:00',
-                        'end' => '2026-08-31T23:59:59+00:00',
+                        'start' => gmdate('Y-m-d H:i:s', time() - 86400),
+                        'end' => gmdate('Y-m-d', time() + 86400) . ' 12:00:00',
                         'rx' => 1847110337,
                         'tx' => 1270421,
                         'total' => 1848380758,
-                        'limit' => 2000,
+                        'limit' => $this->trafficLimit,
                         'blocks' => [['traffic' => 500]]
                     ]]
                 ]
@@ -316,7 +340,14 @@ class FakeDom0TelemetryServerApi extends FakeLiveServerApi
 
 class FakeBuildServerApi
 {
+    public $ipv6Enabled = true;
     public $builds = [];
+
+    public function getServerQueue($id)
+    {
+        return ['info' => ['http_code' => 200], 'response' => '{"data":[]}'];
+    }
+
     public $createdSshKeys = [];
     public $buildResponseCode = 200;
     public $buildErrorResponse = ['errors' => ['ipv6' => ['IPv6 is unavailable.']]];
@@ -332,7 +363,15 @@ class FakeBuildServerApi
         return [
             'info' => ['http_code' => 200],
             'response' => json_encode([
-                'data' => ['tasks' => ['active' => false, 'actions' => ['pending' => []]]]
+                'data' => [
+                    'tasks' => ['active' => false, 'actions' => ['pending' => []]],
+                    'network' => ['interfaces' => [[
+                        'enabled' => true,
+                        'ipv6' => $this->ipv6Enabled === null ? [] : [[
+                            'subnet' => '2001:db8:42::', 'cidr' => 64, 'enabled' => $this->ipv6Enabled
+                        ]]
+                    ]]]
+                ]
             ])
         ];
     }
@@ -498,33 +537,14 @@ assertSameValue(
     $network_groups['extra'],
     'IPv4 addresses beyond the package default must be treated as extras.'
 );
-assertSameValue(
-    ['192.0.2.10', '192.0.2.13', '192.0.2.11'],
-    callPrivate($module, 'orderIpv4Addresses', [[
-        '192.0.2.13',
-        '192.0.2.10',
-        '192.0.2.11'
-    ], '192.0.2.10']),
-    'The stored main IPv4 must remain first while the remote order of every other address is retained.'
-);
-assertSameValue(
-    ['192.0.2.3', '192.0.2.20', '192.0.2.10'],
-    callPrivate($module, 'orderIpv4Addresses', [[
-        '192.0.2.20',
-        '192.0.2.3',
-        '192.0.2.10'
-    ]]),
-    'A new or replaced main IPv4 must be the numerically smallest remote address.'
-);
-assertSameValue(
-    ['192.0.2.3', '192.0.2.20', '192.0.2.10'],
-    callPrivate($module, 'orderIpv4Addresses', [[
-        '192.0.2.20',
-        '192.0.2.3',
-        '192.0.2.10'
-    ], '192.0.2.99']),
-    'A stored main IPv4 that disappeared remotely must be replaced by the numerically smallest current address.'
-);
+$ordered = callPrivate($module, 'serverNetwork', [json_decode('{
+    "interfaces":[{"enabled":true,"ipv4":[
+        {"order":2,"address":"192.0.2.3"},{"order":1,"address":"192.0.2.20"}
+    ]}],
+    "secondaryInterfaces":[{"enabled":true,"ipv4":[{"order":1,"address":"192.0.2.1"}]}]
+}')]);
+assertSameValue('192.0.2.20', $ordered->main_ipv4, 'Use the first primary interface address in VF order.');
+assertSameValue(['192.0.2.20', '192.0.2.3', '192.0.2.1'], $ordered->ipv4, 'Keep interface boundaries in display order.');
 $legacy_service = (object) ['fields' => [
     (object) ['key' => 'virtfusion_server_id', 'value' => '42', 'encrypted' => 0],
     (object) ['key' => 'virtfusion_ip', 'value' => '192.0.2.10', 'encrypted' => 0],
@@ -670,7 +690,7 @@ $task_module->serverApi = new FakeTaskServerApi();
 $task_info = callPrivate($task_module, 'getRemoteServerInfo', [(object) [], 42]);
 assertSameValue(true, $task_info->has_active_tasks, 'Active build state must be read before an unbuilt server returns.');
 assertSameValue(
-    ['Memory Update (2048MB => 1024MB)'],
+    ['Memory Update (2048MB => 1024MB)', 'VirtfusionDirectProvisioningMod.tasks.failed Failed disk task'],
     $task_info->pending_tasks,
     'Pending VirtFusion action text must identify the exact resource change.'
 );
@@ -707,22 +727,39 @@ assertSameValue(
     $disabled_ipv6_info->network_addresses->ipv6_available_blocks,
     'The assigned IPv6 block must remain available to the enable workflow.'
 );
-$legacy_ipv6_package = (object) ['meta' => (object) []];
-$disabled_ipv6_package = (object) ['meta' => (object) ['ipv6' => '0']];
-$legacy_ipv6_service = (object) [];
-$disabled_ipv6_service = (object) ['virtfusion_ipv6_available' => '0'];
-assertSameValue(true, callPrivate($module, 'packageHasIpv6', [$legacy_ipv6_package]), 'Existing packages must default new services to IPv6 capable.');
-assertSameValue(false, callPrivate($module, 'packageHasIpv6', [$disabled_ipv6_package]), 'A package must be able to create services without IPv6 capability.');
-assertSameValue(true, callPrivate($module, 'serviceHasIpv6', [$legacy_ipv6_service]), 'Existing services must default to IPv6 capable.');
-assertSameValue(false, callPrivate($module, 'serviceHasIpv6', [$disabled_ipv6_service]), 'A service must retain its own IPv6 capability.');
-$live_info = callPrivate($live_module, 'applyIpv6ServiceCapability', [$legacy_ipv6_service, $live_info]);
 $capable_disabled_ipv6_info = clone $disabled_ipv6_info;
-$capable_disabled_ipv6_info = callPrivate($disabled_ipv6_module, 'applyIpv6ServiceCapability', [$legacy_ipv6_service, $capable_disabled_ipv6_info]);
-$disabled_ipv6_info = callPrivate($disabled_ipv6_module, 'applyIpv6ServiceCapability', [$disabled_ipv6_service, $disabled_ipv6_info]);
+assertSameValue(true, $disabled_ipv6_info->ipv6_manageable, 'A disabled subnet on an enabled NIC may be requested during build.');
 assertSameValue('1.85 GB', $live_info->traffic_in_display, 'Inbound traffic must be formatted independently.');
 assertSameValue('1.27 MB', $live_info->traffic_out_display, 'Outbound traffic must be formatted independently.');
 assertSameValue('1.85 GB', $live_info->traffic_used_display, 'Total traffic must use the API total.');
 assertSameValue(2500, $live_info->traffic_total, 'Traffic blocks must be included in the available traffic total.');
+$binary_api = new FakeLiveServerApi();
+$binary_api->bytesPerGb = 1073741824;
+$binary_api->direction = 3;
+$binary_api->trafficLimit = 1;
+$live_module->serverApi = $binary_api;
+$binary_info = callPrivate($live_module, 'getRemoteServerInfo', [(object) [], 42]);
+$binary_traffic = callPrivate($live_module, 'manageStatePayload', [$binary_info])['traffic'];
+assertSameValue('501 GiB', $binary_traffic['limit'], 'Binary quotas must use the traffic endpoint unit.');
+assertSameValue('1.21 MiB', $binary_traffic['used'], 'Outbound plans must use transmitted bytes for usage.');
+assertSameValue('1.72 GiB', $binary_traffic['sum'], 'The total must still include both directions.');
+assertSameValue(0.0, $binary_traffic['percent'], 'The meter must use the counted direction.');
+$binary_api->direction = 1;
+$binary_info = callPrivate($live_module, 'getRemoteServerInfo', [(object) [], 42]);
+assertSameValue(0.3, $binary_info->traffic_percent, 'The binary quota must be converted to bytes before computing usage.');
+$binary_api->trafficLimit = 0;
+$binary_api->bytesPerGb = null;
+$binary_api->serverBytesPerGb = 1073741824;
+$binary_api->interfaceEnabled = false;
+$unlimited_info = callPrivate($live_module, 'getRemoteServerInfo', [(object) [], 42]);
+$unlimited_state = callPrivate($live_module, 'manageStatePayload', [$unlimited_info]);
+assertSameValue('Unlimited', $unlimited_state['traffic']['limit'], 'A zero base limit must remain unlimited.');
+assertSameValue(null, $unlimited_state['traffic']['percent'], 'An unlimited service has no usage percentage.');
+assertSameValue('500 GiB', $unlimited_state['traffic']['blocks'], 'The server snapshot supplies the unit if the traffic response omits it.');
+assertSameValue(false, $unlimited_state['network']['ipv6Manageable'], 'A disabled NIC offers no enable action.');
+assertSameValue(true, $unlimited_state['network']['ipv6Available'], 'A disabled NIC retains its allocated subnet.');
+$live_module->serverApi = new FakeLiveServerApi();
+
 assertSameValue('Ubuntu', $live_info->os_templates[0]->name, 'OS templates must retain their VirtFusion group.');
 assertSameValue(49, $live_info->os_templates[0]->templates[0]->id, 'OS templates must retain their VirtFusion ID.');
 assertSameValue(7, $live_info->owner_id, 'The remote server owner must be retained for SSH key imports.');
@@ -739,6 +776,10 @@ assertSameValue([], $light_live_info->os_templates, 'State polling must not fetc
 assertSameValue([], $light_live_info->ssh_keys, 'State polling must not fetch or return SSH keys.');
 $manage_state = callPrivate($live_module, 'manageStatePayload', [$light_live_info]);
 assertSameValue('4 vCPU', $manage_state['resources']['cpu']['value'], 'State JSON must provide presentation-ready resource values.');
+assertSameValue('2500 GB', $manage_state['traffic']['limit'], 'The displayed allowance must include purchased blocks.');
+assertSameValue('2000 GB', $manage_state['traffic']['server'], 'The displayed base allowance must exclude purchased blocks.');
+assertSameValue(gmdate('M j, Y', time() + 86400), $manage_state['traffic']['reset'], 'State JSON must provide a concise next-reset date.');
+
 assertSameValue(['192.0.2.42'], $manage_state['network']['ipv4'], 'State JSON must expose only normalized address strings.');
 assertSameValue(false, array_key_exists('owner_id', $manage_state), 'State JSON must not expose internal VirtFusion ownership data.');
 assertSameValue(false, array_key_exists('remoteState', $manage_state), 'State JSON must not expose the raw VirtFusion response.');
@@ -815,6 +856,24 @@ assertSameValue(
     $password_pending_result,
     'A running reset queue must expose only its normalized status and progress.'
 );
+$reset_status = static fn() => callPrivate($build_module, 'handleServerAction', [
+    (object) ['meta' => (object) ['hostname' => 'vf.example.com']],
+    $build_api, (object) ['id' => 77, 'client_id' => 5], (object) ['virtfusion_server_id' => 42],
+    ['action' => 'resetpass_status', 'queue_id' => '7692'], $live_info
+])['status'];
+$build_api->queueStatus['progress'] = 100;
+$build_api->queueStatus['state'] = 'running';
+assertSameValue('pending', $reset_status(), '100 percent alone does not complete the job.');
+$build_api->queueStatus['state'] = 'failed';
+assertSameValue('failed', $reset_status(), 'Read the VF 8 failure state.');
+$build_api->queueStatus['state'] = 'finished';
+assertSameValue('complete', $reset_status(), 'Read the VF 8 terminal state.');
+$build_api->queueStatus['id'] = 999;
+assertSameValue('unknown', $reset_status(), 'Reject a mismatched task ID.');
+unset($build_api->queueStatus['id'], $build_api->queueStatus['serverId']);
+assertSameValue('unknown', $reset_status(), 'A queue without server attribution is not safe to show.');
+$build_api->queueStatus['serverId'] = 42;
+unset($build_api->queueStatus['state']);
 $build_api->queueStatus['finished'] = true;
 $build_api->queueStatus['progress'] = 100;
 $password_complete_result = callPrivate($build_module, 'handleServerAction', [
@@ -876,7 +935,7 @@ assertSameValue(
         'name' => 'Rebuilt server',
         'hostname' => 'new.example.com',
         'email' => false,
-        'ipv6' => true,
+        'ipv6' => false,
         'sshKeys' => [19]
     ],
     $build_api->builds[0]['vars'],
@@ -1015,6 +1074,7 @@ assertSameValue(
     'The missing SSH key error must identify every valid authentication choice.'
 );
 assertSameValue(5, count($build_api->builds), 'A missing authentication choice must not call the build API.');
+$build_api->ipv6Enabled = true;
 $disabled_ipv6_build = callPrivate($build_module, 'handleServerAction', [
     (object) ['meta' => (object) ['hostname' => 'vf.example.com']],
     $build_api,
@@ -1023,17 +1083,19 @@ $disabled_ipv6_build = callPrivate($build_module, 'handleServerAction', [
     [
         'action' => 'rebuild',
         'operating_system_id' => 49,
+        'ipv6_choice' => '1',
         'password_login' => '1'
     ],
     $capable_disabled_ipv6_info
 ]);
 assertSameValue('build', $disabled_ipv6_build['type'], 'A client may rebuild an IPv6-capable service without enabling IPv6.');
-assertSameValue(false, isset($build_api->builds[5]['vars']['ipv6']), 'An unchecked IPv6 option must be omitted from the build request.');
+assertSameValue(false, $build_api->builds[5]['vars']['ipv6'], 'An unchecked rebuild option turns active IPv6 off.');
+$build_api->ipv6Enabled = false;
 $enabled_ipv6_build = callPrivate($build_module, 'handleServerAction', [
     (object) ['meta' => (object) ['hostname' => 'vf.example.com']],
     $build_api,
     (object) ['id' => 77, 'client_id' => 5],
-    (object) ['virtfusion_server_id' => 42, 'virtfusion_ipv6_available' => '1'],
+    (object) ['virtfusion_server_id' => 42, 'virtfusion_ipv6_available' => '0'],
     [
         'action' => 'rebuild',
         'operating_system_id' => 49,
@@ -1044,6 +1106,7 @@ $enabled_ipv6_build = callPrivate($build_module, 'handleServerAction', [
 ]);
 assertSameValue('build', $enabled_ipv6_build['type'], 'A client must be able to enable IPv6 for a capable service.');
 assertSameValue(true, $build_api->builds[6]['vars']['ipv6'], 'A checked IPv6 option must enable IPv6 during build.');
+$build_api->ipv6Enabled = null;
 $forged_ipv6_build = callPrivate($build_module, 'handleServerAction', [
     (object) ['meta' => (object) ['hostname' => 'vf.example.com']],
     $build_api,
@@ -1058,7 +1121,8 @@ $forged_ipv6_build = callPrivate($build_module, 'handleServerAction', [
     $disabled_ipv6_info
 ]);
 assertSameValue('build', $forged_ipv6_build['type'], 'A forged client IPv6 field must not prevent an otherwise valid rebuild.');
-assertSameValue(false, isset($build_api->builds[7]['vars']['ipv6']), 'A forged client IPv6 field must not bypass the saved service capability.');
+assertSameValue(false, isset($build_api->builds[7]['vars']['ipv6']), 'A forged client IPv6 field must not enable IPv6 without a remote allocation.');
+$build_api->ipv6Enabled = false;
 $build_api->buildResponseCode = 422;
 $build_module->Input->errors = [];
 $ipv6_422_result = callPrivate($build_module, 'handleServerAction', [
@@ -1110,7 +1174,7 @@ assertSameValue(
 $build_api->buildResponseCode = 200;
 assertSameValue(
     true,
-    $build_api->builds[0]['vars']['ipv6'],
+    $build_api->builds[1]['vars']['ipv6'],
     'A server with active IPv6 must keep it enabled even when the submitted build form omits IPv6.'
 );
 assertSameValue('built', $build_module->Services->fields['virtfusion_build_state']['value'], 'Manual installation must persist build state.');
@@ -1191,11 +1255,8 @@ assertSameValue(
     callPrivate($traffic_module, 'getTrafficBlockAmount', [$traffic_package, ['customBlockSize' => '2500']]),
     'Arbitrary Configurable Option names must not override the package Traffic Block size.'
 );
-assertSameValue('999 GB', callPrivate($traffic_module, 'formatTrafficBlockSize', [999]), 'GB values must remain in GB.');
-assertSameValue('1000 GB', callPrivate($traffic_module, 'formatTrafficBlockSize', [1000]), 'Values below 1024 GB must remain in GB.');
-assertSameValue('1 TB', callPrivate($traffic_module, 'formatTrafficBlockSize', [1024]), '1024 GB must display as 1 TB.');
-assertSameValue('1.5 TB', callPrivate($traffic_module, 'formatTrafficBlockSize', [1536]), 'TB display must retain useful binary-unit decimals.');
-assertSameValue('10 TB', callPrivate($traffic_module, 'formatTrafficBlockSize', [10240]), '10240 GB must display as 10 TB.');
+assertSameValue('1024 GB', callPrivate($traffic_module, 'formatTrafficBlockSize', [1024]), 'The stored product name must report the purchased API quantity.');
+assertSameValue('1024 GiB', callPrivate($traffic_module, 'formatTrafficBlockSize', [1024, 1073741824]), 'The purchase preview must support the panel binary unit.');
 $traffic_rules = callPrivate($traffic_module, 'getPackageRules', [[
     'meta' => ['virtfusion-service_type' => 'traffic_block']
 ]]);
@@ -1208,7 +1269,7 @@ assertSameValue(
 $server_package_rules = callPrivate($module, 'getPackageRules', [[
     'meta' => ['virtfusion-service_type' => 'server', 'ipv6' => '1']
 ]]);
-assertSameValue(true, isset($server_package_rules['meta[ipv6]']), 'Server packages must validate the IPv6 service default.');
+assertSameValue(false, isset($server_package_rules['meta[ipv6]']), 'No package permission is required.');
 
 $public_label = callPrivate($module, 'publicServiceLabel');
 assertSameValue(39, strlen($public_label), 'Public service labels must use a prefixed UUID.');
@@ -1233,6 +1294,7 @@ assertSameValue(
     'Invalid module expiry must not be passed to the Service Extras plugin.'
 );
 $module_source = file_get_contents(dirname(__DIR__) . '/virtfusion_direct_provisioning_mod.php');
+$network_source = file_get_contents(dirname(__DIR__) . '/lib/virtfusion_network.php');
 $language_source = file_get_contents(
     dirname(__DIR__) . '/language/en_us/virtfusion_direct_provisioning_mod.php'
 );
@@ -1274,19 +1336,15 @@ assertSameValue(
     strpos($api_source, "(int) (\$info['http_code'] ?? 0) === 422") !== false
         && strpos($api_source, 'call_user_func($this->response_logger, $type, $command, $response)') !== false
         && strpos($module_source, "'| HTTP 422 '") !== false,
-    'Every VirtFusion HTTP 422 response must write its complete raw JSON to the administrator module log.'
+    'The HTTP 422 callback should be available for field diagnostics.'
 );
 assertSameValue(
     true,
-    strpos($module_source, "fieldSelect(\n            'meta[ipv6]'") !== false
-        && strpos($module_source, "fieldSelect(\n            self::IPV6_AVAILABLE_FIELD") !== false
-        && strpos($module_source, "isset(\$vars['staff_id']) && array_key_exists(self::IPV6_AVAILABLE_FIELD, \$vars)") !== false
-        && strpos($module_source, "'key' => self::IPV6_AVAILABLE_FIELD") !== false
-        && strpos($module_source, "'virtfusion_enable_ipv6'") === false
-        && strpos($module_source, "\$configured === null || \$configured === ''") !== false
-        && strpos($module_source, "isset(\$create_config_options['ipv6'])") === false
-        && strpos($module_source, "'vnc',\n            'ipv6'") !== false,
-    'IPv6 capability must be copied from the package into staff-managed service metadata while selection remains on the Manage installation form.'
+    strpos($module_source, 'IPV6_AVAILABLE_FIELD') === false
+        && strpos($module_source, 'packageHasIpv6') === false
+        && strpos($module_source, 'serviceHasIpv6') === false
+        && strpos($module_source, "isset(\$create_config_options['ipv6'])") === false,
+    'Service and package flags must not authorize IPv6.'
 );
 assertSameValue(
     true,
@@ -1321,17 +1379,17 @@ assertSameValue(
 assertSameValue(
     true,
     strpos($client_manage_template, 'server_overview.pdt') !== false
-        && strpos($server_overview_template, 'traffic_total') !== false
-        && strpos($server_overview_template, 'traffic_server') !== false
-        && strpos($server_overview_template, "traffic_reset, 'M j, Y'") !== false,
+        && strpos($server_overview_template, 'data-vf-traffic="limit"') !== false
+        && strpos($server_overview_template, 'data-vf-traffic="server"') !== false
+        && strpos($server_overview_template, 'data-vf-traffic="reset"') !== false,
     'The client traffic panel must show total and server traffic with a concise next-reset date.'
 );
 assertSameValue(
     true,
     strpos($admin_manage_template, 'server_overview.pdt') !== false
-        && strpos($server_overview_template, 'traffic_total') !== false
-        && strpos($server_overview_template, 'traffic_server') !== false
-        && strpos($server_overview_template, "traffic_reset, 'M j, Y'") !== false,
+        && strpos($server_overview_template, 'data-vf-traffic="limit"') !== false
+        && strpos($server_overview_template, 'data-vf-traffic="server"') !== false
+        && strpos($server_overview_template, 'data-vf-traffic="reset"') !== false,
     'The admin traffic panel must show total and server traffic with a concise next-reset date.'
 );
 assertSameValue(
@@ -1421,7 +1479,7 @@ $traffic_service = (object) ['fields' => [
     (object) ['key' => 'virtfusion_traffic_block_gb', 'value' => '10240']
 ]];
 assertSameValue(
-    '10 TB Traffic Block',
+    '10240 GB Traffic Block',
     $traffic_module->getServiceName($traffic_service),
     'Traffic Block service names must include the normalized purchased capacity.'
 );
@@ -1549,8 +1607,8 @@ assertSameValue(
         && strpos($server_overview_template, 'data-resource-meter=') !== false
         && strpos($server_overview_template, 'resource_usage') !== false
         && strpos($server_overview_template, 'is_numeric($vf_usage)') !== false
-        && strpos($server_overview_template, 'traffic_in_display') !== false
-        && strpos($server_overview_template, 'traffic_out_display') !== false
+        && strpos($server_overview_template, "\$traffic_display['in']") !== false
+        && strpos($server_overview_template, "\$traffic_display['out']") !== false
         && strpos($server_overview_template, 'vf-traffic-totals') !== false
         && strpos($server_overview_template, 'vf-server-stat-heading') !== false
         && strpos($server_overview_template, 'network_in') === false
@@ -1709,7 +1767,8 @@ assertSameValue(
         && strpos($os_build_options_template, 'class="vf-ipv6-copy"') !== false
         && strpos($os_build_options_template, 'class="vf-network-options"') !== false
         && strpos($os_build_options_template, 'network_settings') !== false
-        && strpos($os_build_options_template, 'checked disabled') !== false
+        && strpos($os_build_options_template, 'checked disabled') === false
+        && strpos($os_build_options_template, 'data-vf-ipv6-choice') !== false
         && strpos($os_build_options_template, 'publicKey') === false
         && strpos($os_build_options_template, '#<?php echo (int) $vf_ssh_key->id; ?>') === false
         && preg_match('/name="ssh_key_ids\[\]"[^>]*checked/s', $os_build_options_template) === 0
@@ -1744,7 +1803,7 @@ assertSameValue(
 );
 assertSameValue(
     true,
-    strpos($module_source, 'array_slice($extra_ips, -$diff_qty)') !== false
+    strpos($network_source, 'array_slice(array_values(') !== false
         && strpos($module_source, '$details_saved = $this->persistRebuildDetails(') !== false
         && strpos($module_source, 'virtfusion_extra_ip_to_remove') === false
         && strpos($language_source, 'option_fields.extra_ip_addresses') === false
@@ -1758,7 +1817,7 @@ assertSameValue(
 );
 assertSameValue(
     true,
-    strpos($module_source, "if (\$client) {\n            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_forbidden'") !== false,
+    strpos($network_source, "if (\$client) {\n            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_forbidden'") !== false,
     'Forged client requests must not be able to remove IPv4 addresses.'
 );
 assertSameValue(
@@ -1854,71 +1913,49 @@ $no_build_vnc = callPrivate($resource_module, 'applyConfigurableServerOptions', 
 ]);
 assertSameValue('', $no_build_vnc['errors']['err_msg'], 'Services must ignore VNC config without an API call.');
 
-$storage_service = (object) ['options' => [
-    (object) ['option_name' => 'storage', 'option_type' => 'quantity', 'qty' => 200]
-]];
-assertSameValue(
-    200,
-    callPrivate($resource_module, 'storageMismatch', [
-        $row,
-        $resource_package,
-        $storage_service,
-        (object) ['disk' => 100]
-    ])->expected,
-    'Configurable storage must take precedence over the package disk.'
-);
-assertSameValue(
-    null,
-    callPrivate($resource_module, 'storageMismatch', [
-        $row,
-        $resource_package,
-        $storage_service,
-        (object) ['disk' => 200]
-    ]),
-    'Matching service and VirtFusion storage must not flag a ticket.'
-);
-assertSameValue(
-    null,
-    callPrivate($resource_module, 'storageMismatch', [$row, $resource_package, $storage_service, null]),
-    'A missing server snapshot must not flag a storage ticket.'
-);
-assertSameValue(
-    null,
-    callPrivate($resource_module, 'storageMismatch', [
-        $row,
-        $resource_package,
-        $storage_service,
-        (object) ['disk' => null]
-    ]),
-    'An unknown remote disk must not flag a storage ticket.'
-);
-$package_storage_mismatch = callPrivate($resource_module, 'storageMismatch', [
-    $row,
-    $resource_package,
-    (object) ['options' => []],
-    (object) ['disk' => 100]
-]);
-assertSameValue(150, $package_storage_mismatch->expected, 'The VF package disk must be used without a storage option.');
-assertSameValue(100, $package_storage_mismatch->actual, 'The mismatch must include the actual VF disk.');
-assertSameValue(
-    true,
-    callPrivate($resource_module, 'storageMismatch', [
-        $row,
-        $resource_package,
-        (object) ['options' => []],
-        (object) ['disk' => 200]
-    ]) !== null,
-    'Any package and VirtFusion disk mismatch must require manual adjustment.'
-);
-assertSameValue(
-    true,
-    strpos($client_manage_template, 'storage.ticket_required') === false
-        && strpos($admin_manage_template, 'storage.ticket_required') === false
-        && strpos($server_overview_template, 'vf-server-stat-warning') !== false
-        && strpos($server_overview_template, 'storage.disk_mismatch') !== false
-        && strpos($server_overview_template, 'storage.open_ticket') !== false,
-    'Storage mismatch must appear inside the Disk resource block with the client ticket link.'
-);
+assertSameValue(false, str_contains($server_overview_template, 'storage_mismatch')
+    || str_contains($server_overview_template, 'storage.open_ticket')
+    || str_contains($module_source, 'storageMismatch('), 'Disk bonuses do not require tickets or package lookups.');
+
+$diskApi = new class extends FakeResourceServerApi {
+    public $disk = ['drive' => 'a', 'primary' => true, 'sizeGb' => 120, 'pending' => null];
+    public $code = 202;
+    public function getPrimaryDisk($id)
+    {
+        return ['info' => ['http_code' => 200], 'response' => json_encode(['data' => $this->disk])];
+    }
+    public function growPrimaryDisk($id, $size)
+    {
+        $this->calls[] = [$id, $size];
+        if ($this->code === 202) {
+            $this->disk['pending'] = ['action' => 'storage.increase', 'newSizeGb' => $size, 'state' => 'queued'];
+        }
+        return ['info' => ['http_code' => $this->code], 'response' => json_encode(['data' => $this->disk])];
+    }
+};
+$resource_module->serverApi = $diskApi;
+$resource_service->options = [(object) ['option_name' => 'storage', 'option_type' => 'quantity', 'qty' => 80]];
+$grow = static fn($size) => callPrivate($resource_module, 'applyJournaledResourceOptions',
+    [$row, $resource_service, $resource_fields, $resource_package, ['storage' => $size]])['errors']['err_msg'];
+assertSameValue('', $grow('100'), 'A bonus covers this upgrade.');
+assertSameValue(true, $grow(60) !== '', 'Do not reduce the purchased option.');
+assertSameValue(true, $grow('140.5') !== '', 'Fractional GB cannot be silently rounded.');
+assertSameValue([], $diskApi->calls, 'No change to a larger disk.');
+assertSameValue('', $grow('150'), 'A queued grow is accepted.');
+assertSameValue('', $grow('150'), 'A queued upgrade is not submitted twice.');
+assertSameValue(true, $grow('160') !== '', 'Do not replace a different pending grow.');
+foreach (['failed', 'stuck'] as $state) {
+    $diskApi->disk['pending']['state'] = $state;
+    assertSameValue(true, $grow(150) !== '', 'A broken grow cannot be treated as successful.');
+}
+$diskApi->disk['pending'] = null;
+$diskApi->disk['sizeGb'] = 150;
+assertSameValue('', $grow(150), 'Do not resubmit a confirmed size.');
+assertSameValue([[42, 150]], $diskApi->calls, 'Only one grow is sent.');
+$diskApi->code = 409;
+assertSameValue(true, $grow('180') !== '', 'A rejected grow must fail the option change.');
+$diskApi->code = 202;
+assertSameValue('', $grow('180'), 'Retry the original request after a refused grow.');
 assertSameValue(
     true,
     strpos($client_manage_template, 'task_status.pdt') !== false
@@ -1929,5 +1966,9 @@ assertSameValue(
         && strpos($admin_manage_template, 'window.location.replace') === false,
     'Active VF tasks must use five-second AJAX polling without reloading the page.'
 );
+
+require __DIR__ . "/native_v8.php";
+require __DIR__ . "/migration_activation.php";
+require __DIR__ . "/server_tools.php";
 
 echo "review regressions: ok\n";

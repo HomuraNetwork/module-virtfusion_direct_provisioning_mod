@@ -7,35 +7,11 @@ $vf_network = $server_info->network_addresses ?? (object) [
 $vf_ipv6_available = !empty($server_info->ipv6_available);
 $vf_ipv6_enabled = !empty($server_info->ipv6_enabled);
 $vf_ipv6_manageable = !empty($server_info->ipv6_manageable);
-$vf_show_ipv6 = $vf_ipv6_manageable || $vf_ipv6_enabled;
-$vf_ipv6_display = $vf_ipv6_enabled
-    ? ($vf_network->ipv6_blocks ?? [])
-    : ($vf_ipv6_manageable ? ($vf_network->ipv6_available_blocks ?? []) : []);
+$vf_ipv6_display = $vf_network->ipv6_available_blocks ?? [];
 $vf_is_admin = !empty($is_admin);
 $vf_os_prefix = $vf_is_admin ? 'virtfusionAdminOs' : 'virtfusionClientOs';
-$vf_saved_main = trim((string) ($service_fields->virtfusion_primary_ipv4 ?? ''));
-$vf_ipv4_display = array_values(array_unique((array) ($vf_network->ipv4 ?? [])));
-$vf_display_main = in_array($vf_saved_main, $vf_ipv4_display, true) ? $vf_saved_main : '';
-if ($vf_display_main === '' && !empty($vf_ipv4_display)) {
-    $vf_display_main = $vf_ipv4_display[0];
-    foreach ($vf_ipv4_display as $vf_address) {
-        $vf_packed_address = @inet_pton($vf_address);
-        $vf_packed_main = @inet_pton($vf_display_main);
-        if ($vf_packed_address !== false && $vf_packed_main !== false
-            && strcmp($vf_packed_address, $vf_packed_main) < 0) {
-            $vf_display_main = $vf_address;
-        }
-    }
-}
-if ($vf_display_main !== '') {
-    $vf_ipv4_display = array_merge(
-        [$vf_display_main],
-        array_values(array_filter($vf_ipv4_display, function ($address) use ($vf_display_main) {
-            return $address !== $vf_display_main;
-        }))
-    );
-}
-$vf_main_ipv4 = (string) ($vf_ipv4_display[0] ?? '');
+$vf_ipv4_display = $vf_network->ipv4 ?? [];
+$vf_main_ipv4 = $vf_network->main_ipv4 ?? '';
 $vf_remove_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_confirm', true);
 $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddresses.remove_main_confirm', true);
 ?>
@@ -45,7 +21,7 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
     </div>
     <div class="card-body">
         <div class="row g-3">
-            <div class="<?php echo $vf_show_ipv6 ? 'col-md-6' : 'col-12'; ?>">
+            <div class="col-md-6">
                 <div class="small text-muted mb-2"><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv4'); ?></div>
                     <span class="text-muted" data-vf-network-empty="ipv4" <?php echo empty($vf_ipv4_display) ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.none'); ?></span>
                     <ul class="list-unstyled mb-0" data-vf-network-list="ipv4" data-vf-network-main-ip="<?php echo $this->Html->safe($vf_main_ipv4); ?>" <?php echo empty($vf_ipv4_display) ? 'hidden' : ''; ?>>
@@ -58,6 +34,13 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                                 <?php if ($vf_is_admin) { ?>
                                     <?php $this->Form->create($_SERVER['REQUEST_URI']); ?>
                                         <?php $this->Form->fieldHidden('ip_address', $vf_address); ?>
+                                        <?php $this->Form->fieldHidden('ip_id', $vf_network->ipv4_ids[$vf_address] ?? ''); ?>
+                                        <?php $this->Form->fieldHidden('ip_main', $vf_address === $vf_main_ipv4 ? '1' : '0'); ?>
+                                        <?php $this->Form->fieldHidden('previous_main', $vf_main_ipv4); ?>
+                                        <button type="submit" name="action" value="set_primary_ipv4" data-vf-set-primary
+                                            class="btn btn-sm btn-outline-primary" <?php echo in_array($vf_address, $vf_network->primary_candidates ?? [], true) ? '' : 'hidden'; ?>
+                                            data-vf-confirm="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.primary_confirm'); ?>"
+                                        ><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.set_primary'); ?></button>
                                         <button
                                             type="submit"
                                             name="action"
@@ -86,6 +69,13 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                                 </span>
                                 <?php $this->Form->create($_SERVER['REQUEST_URI']); ?>
                                     <?php $this->Form->fieldHidden('ip_address', ''); ?>
+                                    <?php $this->Form->fieldHidden('ip_id', ''); ?>
+                                    <?php $this->Form->fieldHidden('ip_main', ''); ?>
+                                    <?php $this->Form->fieldHidden('previous_main', ''); ?>
+                                    <button type="submit" name="action" value="set_primary_ipv4" data-vf-set-primary
+                                        class="btn btn-sm btn-outline-primary" hidden
+                                        data-vf-confirm="<?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.primary_confirm'); ?>"
+                                    ><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.set_primary'); ?></button>
                                     <button
                                         type="submit"
                                         name="action"
@@ -101,7 +91,6 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                         </template>
                     <?php } ?>
             </div>
-            <?php if ($vf_show_ipv6) { ?>
             <div class="col-md-6">
                 <div class="small text-muted mb-2"><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_blocks'); ?></div>
                     <ul class="list-unstyled mb-2" data-vf-network-list="ipv6" <?php echo empty($vf_ipv6_display) ? 'hidden' : ''; ?>>
@@ -109,8 +98,8 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                             <li class="mb-2"><code class="text-break"><?php echo $this->Html->safe($vf_address); ?></code></li>
                         <?php } ?>
                     </ul>
-                    <span class="text-muted" data-vf-network-empty="ipv6" <?php echo empty($vf_ipv6_display) && !$vf_ipv6_available ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.none'); ?></span>
-                    <div class="small text-muted mb-2" data-vf-ipv6-available-note <?php echo $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_available'); ?></div>
+                    <span class="text-muted" data-vf-network-empty="ipv6" <?php echo empty($vf_ipv6_display) && !($vf_ipv6_manageable && $vf_ipv6_available) ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.none'); ?></span>
+                    <div class="small text-muted mb-2" data-vf-ipv6-available-note <?php echo $vf_ipv6_manageable && $vf_ipv6_available && !$vf_ipv6_enabled ? '' : 'hidden'; ?>><?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_available'); ?></div>
                     <button
                         type="button"
                         class="btn btn-sm btn-outline-primary"
@@ -123,7 +112,6 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
                         <?php $this->_('VirtfusionDirectProvisioningMod.ipAddresses.enable_ipv6'); ?>
                     </button>
             </div>
-            <?php } ?>
         </div>
         <div class="row g-3 mt-1 pt-3 border-top">
             <div class="col-md-6 d-flex justify-content-between gap-3">
@@ -137,7 +125,6 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
         </div>
     </div>
 </div>
-<?php if ($vf_ipv6_manageable && $vf_ipv6_available && !$vf_ipv6_enabled) { ?>
 <div
     class="modal fade"
     id="<?php echo $vf_os_prefix; ?>Ipv6ChoiceModal"
@@ -259,4 +246,3 @@ $vf_remove_main_confirm = Language::_('VirtfusionDirectProvisioningMod.ipAddress
     });
 }());
 </script>
-<?php } ?>

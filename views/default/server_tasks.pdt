@@ -1,0 +1,36 @@
+<?php
+$esc = fn($value) => $this->Html->safe((string) $value);
+$t = fn($key) => $esc(Language::_('VirtfusionDirectProvisioningMod.server_tasks.' . $key, true));
+?>
+<div class="vf-server-tasks">
+    <p class="small text-muted"><?php echo $t('help'); ?></p>
+    <?php foreach ($lists as $key => $items) { ?>
+        <h5><?php echo $t($key); ?></h5>
+        <?php if (!$items) { ?>
+            <p class="text-muted"><?php echo $t($items === null ? 'unavailable' : 'empty'); ?></p>
+        <?php } else { ?>
+            <div class="table-responsive mb-4">
+                <table class="table">
+                    <thead><tr>
+                        <?php foreach (['id', 'action', 'state', $key === 'queue' ? 'progress' : 'requires', 'updated'] as $field) { ?>
+                            <th><?php echo $t($field); ?></th>
+                        <?php } ?>
+                    </tr></thead>
+                    <tbody>
+                    <?php foreach ($items as $item) { ?>
+                        <tr>
+                            <td><?php echo (int) ($item['id'] ?? 0); ?></td>
+                            <td><?php echo $esc($item['action'] ?? '—'); ?></td>
+                            <td class="<?php echo ($item['state'] ?? '') === 'failed' ? 'text-danger' : ''; ?>"><?php echo $esc($item['state'] ?? '—'); ?></td>
+                            <td><?php echo $key === 'queue'
+                                ? (isset($item['progress']) ? (int) $item['progress'] . '%' : '—')
+                                : $esc(trim(($item['runStage'] ?? '') . ' ' . implode(', ', (array) ($item['requires'] ?? [])))); ?></td>
+                            <td><?php echo $esc($item['updated'] ?? '—'); ?></td>
+                        </tr>
+                    <?php } ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php } ?>
+    <?php } ?>
+</div>

@@ -31,7 +31,10 @@ $empty_value = '—';
     </div>
 
     <div data-vf-refresh-section="notices">
-            <div class="alert alert-warning mb-4" data-vf-pending-tasks <?php echo !$server_unbuilt && !empty($server_info->has_pending_tasks) ? '' : 'hidden'; ?>>
+        <div class="alert alert-danger mb-4" data-vf-build-error <?php echo empty($server_info->build_failed) ? 'hidden' : ''; ?>>
+            <?php $this->_('VirtfusionDirectProvisioningMod.build_progress.failed_hint'); ?>
+        </div>
+            <div class="alert alert-warning mb-4" data-vf-pending-tasks <?php echo !empty($server_info->has_pending_tasks) ? '' : 'hidden'; ?>>
                 <div><?php echo $this->Html->safe(Language::_('VirtfusionDirectProvisioningMod.tasks.pending_restart', true)); ?></div>
                 <ul class="mb-0 mt-2" data-vf-pending-task-list>
                     <?php foreach (($server_info->pending_tasks ?? []) as $pending_task) { ?>

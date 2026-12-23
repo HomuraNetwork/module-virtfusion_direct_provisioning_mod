@@ -225,7 +225,6 @@ foreach (($server_info->os_templates ?? []) as $vf_template_group) {
     var initialServerName = serverName ? serverName.value : '';
     var initialHostname = hostname ? hostname.value : '';
     var initialImport = importToggle ? importToggle.checked : false;
-    var initialIpv6 = ipv6Toggle ? ipv6Toggle.checked : false;
     var emptyLabel = <?php echo json_encode(Language::_('VirtfusionDirectProvisioningMod.tabManage.select_os_template', true)); ?>;
     var selectOsFirstLabel = <?php echo json_encode(Language::_('VirtfusionDirectProvisioningMod.tabManage.select_os_first', true)); ?>;
     var noOsSelectedLabel = <?php echo json_encode(Language::_('VirtfusionDirectProvisioningMod.tabManage.os_selection_empty', true)); ?>;
@@ -282,7 +281,7 @@ foreach (($server_info->os_templates ?? []) as $vf_template_group) {
             importToggle.checked = initialImport;
         }
         if (ipv6Toggle && !ipv6Toggle.disabled) {
-            ipv6Toggle.checked = initialIpv6;
+            ipv6Toggle.checked = ipv6Toggle.defaultChecked;
         }
         [keyName, publicKey].forEach(function (field) {
             if (field) {
@@ -305,7 +304,7 @@ foreach (($server_info->os_templates ?? []) as $vf_template_group) {
             || (serverName && serverName.value !== initialServerName)
             || (hostname && hostname.value !== initialHostname)
             || (importToggle && importToggle.checked !== initialImport)
-            || (ipv6Toggle && ipv6Toggle.checked !== initialIpv6)
+            || (ipv6Toggle && ipv6Toggle.checked !== ipv6Toggle.defaultChecked)
             || usingPasswordLogin()) {
             installer.setAttribute('data-vf-dirty', 'true');
         } else {

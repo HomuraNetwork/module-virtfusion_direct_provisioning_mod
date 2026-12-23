@@ -52,6 +52,13 @@
     function stateRequestUrl(current) {
         var url = new URL(current.getAttribute('data-vf-refresh-url') || window.location.href, window.location.href);
         url.searchParams.set('vf_response', 'state');
+        var progress = current.querySelector('[data-vf-build-progress]:not([data-vf-complete="true"])');
+        var after = progress && progress.getAttribute('data-vf-build-after');
+        if (after) {
+            url.searchParams.set('vf_build_after', after);
+        } else {
+            url.searchParams.delete('vf_build_after');
+        }
         return url.toString();
     }
 
@@ -89,7 +96,7 @@
         }
     }
 
-    function updateAddressList(current, family, addresses, mainAddress) {
+    function updateAddressList(current, family, addresses, mainAddress, addressIds, candidates) {
         var list = current.querySelector('[data-vf-network-list="' + family + '"]');
         var empty = current.querySelector('[data-vf-network-empty="' + family + '"]');
         if (!list) {
@@ -107,8 +114,21 @@
                 item.querySelector('[data-vf-ip-address]').textContent = String(address);
                 item.querySelector('input[name="ip_address"]').value = String(address);
                 var isMain = String(address) === String(mainAddress || '');
+                var idInput = item.querySelector('input[name="ip_id"]');
+                var mainInput = item.querySelector('input[name="ip_main"]');
+                if (idInput) {
+                    idInput.value = String((addressIds && addressIds[address]) || '');
+                }
+                if (mainInput) {
+                    mainInput.value = isMain ? '1' : '0';
+                }
                 item.querySelector('[data-vf-ip-main]').hidden = !isMain;
-                item.querySelector('[data-vf-confirm]').setAttribute(
+                var primary = item.querySelector('[data-vf-set-primary]');
+                if (primary) {
+                    primary.hidden = isMain || !Array.isArray(candidates) || !candidates.includes(address);
+                    item.querySelector('input[name="previous_main"]').value = String(mainAddress || '');
+                }
+                item.querySelector('[value="remove_ip"]').setAttribute(
                     'data-vf-confirm',
                     template.getAttribute(isMain ? 'data-vf-remove-main-confirm' : 'data-vf-remove-confirm') || ''
                 );
@@ -173,16 +193,31 @@
             current,
             'ipv4',
             state.network && state.network.ipv4,
-            state.network && state.network.mainIpv4
+            state.network && state.network.mainIpv4,
+            state.network && state.network.ipv4Ids,
+            state.network && state.network.primaryCandidates
         );
         updateAddressList(current, 'ipv6', state.network && state.network.ipv6);
         setText(current, '[data-vf-network-speed="in"]', state.network && state.network.in);
         setText(current, '[data-vf-network-speed="out"]', state.network && state.network.out);
+        setText(current, '[data-vf-firewall-summary]', state.firewallSummary || '');
         var ipv6Action = current.querySelector('[data-vf-ipv6-choice-open]');
         var ipv6Note = current.querySelector('[data-vf-ipv6-available-note]');
         var ipv6Empty = current.querySelector('[data-vf-network-empty="ipv6"]');
         var showIpv6Action = !!(state.network && state.network.ipv6Manageable
             && state.network.ipv6Available && !state.network.ipv6Enabled);
+        current.querySelectorAll('[data-vf-ipv6-option]').forEach(function (option) {
+            var toggle = option.querySelector('[data-vf-ipv6-toggle]');
+            var enabled = !!(state.network && state.network.ipv6Enabled);
+            option.hidden = !(state.network && state.network.ipv6Manageable);
+            // Keep an explicit user choice across polling while the remote state is unchanged.
+            if (toggle.disabled || option.hidden || toggle.defaultChecked !== enabled) {
+                toggle.defaultChecked = enabled;
+                toggle.checked = enabled;
+            }
+            toggle.disabled = option.hidden;
+            option.querySelector('[data-vf-ipv6-choice]').disabled = option.hidden;
+        });
         if (ipv6Action) {
             ipv6Action.hidden = !showIpv6Action;
             ipv6Action.disabled = !!state.tasksLocked
@@ -191,13 +226,17 @@
         if (ipv6Note) {
             ipv6Note.hidden = !showIpv6Action;
         }
-        if (ipv6Empty && state.network && state.network.ipv6Available) {
+        if (ipv6Empty && showIpv6Action) {
             ipv6Empty.hidden = true;
         }
 
         var taskStatus = current.querySelector('[data-vf-task-status]');
         if (taskStatus) {
             taskStatus.hidden = !!current.querySelector('[data-vf-action-overlay]') || !state.busy;
+        }
+        var buildError = current.querySelector('[data-vf-build-error]');
+        if (buildError) {
+            buildError.hidden = !state.buildFailed;
         }
         var pending = Array.isArray(state.pendingTasks) ? state.pendingTasks : [];
         var pendingNotice = current.querySelector('[data-vf-pending-tasks]');
@@ -211,7 +250,7 @@
             });
         }
         if (pendingNotice) {
-            pendingNotice.hidden = !state.built || pending.length === 0;
+            pendingNotice.hidden = pending.length === 0;
         }
 
         current.querySelectorAll('[data-vf-power-visible]').forEach(function (item) {
@@ -225,7 +264,7 @@
         current.querySelectorAll('[data-vf-task-lockable]').forEach(function (button) {
             button.disabled = !!state.tasksLocked;
         });
-        syncBuildProgress(current);
+        syncBuildProgress(current, state);
     }
 
     function responseRoot(current, data) {
@@ -250,38 +289,53 @@
         runScripts(replacement);
     }
 
-    function syncBuildProgress(current) {
+    function syncBuildProgress(current, state) {
         var progress = current.querySelector('[data-vf-build-progress]');
         var taskStatus = current.querySelector('[data-vf-task-status]');
         if (taskStatus) {
             taskStatus.hidden = !!current.querySelector('[data-vf-action-overlay]')
                 || current.getAttribute('data-vf-busy') !== 'true';
         }
+        // A failed previous install can remain visible until VF starts the new job.
+        if (progress && state && state.buildFailed === false) {
+            progress.setAttribute('data-vf-previous-failed', 'false');
+        }
         if (!progress || current.getAttribute('data-vf-busy') === 'true'
             || progress.getAttribute('data-vf-complete') === 'true') {
             return;
         }
 
+        if (!state || !state.tasksKnown) {
+            return;
+        }
+        var newFailure = state.buildFailed && progress.getAttribute('data-vf-previous-failed') !== 'true';
+        var failed = state.buildJob === 'failed' || (!state.buildJob && newFailure);
+        var previous = progress.getAttribute('data-vf-previous-built');
+        var finished = state.buildJob ? state.buildJob === 'finished' : state.builtAt && state.builtAt !== previous;
+        if (!failed && (!state.built || !finished || state.tasksLocked)) {
+            current.setAttribute('data-vf-refresh-seconds', '5');
+            return;
+        }
         progress.setAttribute('data-vf-complete', 'true');
         progress.setAttribute('aria-busy', 'false');
         var surface = progress.querySelector('[data-vf-build-surface]') || progress;
         surface.setAttribute('aria-busy', 'false');
         surface.classList.remove('alert-info', 'border-info');
-        surface.classList.add('alert-success', 'border-success');
+        surface.classList.add(failed ? 'alert-danger' : 'alert-success', failed ? 'border-danger' : 'border-success');
         progress.querySelectorAll('[data-vf-build-active]').forEach(function (element) {
             element.hidden = true;
         });
         progress.querySelectorAll('[data-vf-build-complete]').forEach(function (element) {
-            element.hidden = false;
+            element.hidden = !!failed;
         });
         var title = progress.querySelector('[data-vf-build-title]');
         var message = progress.querySelector('[data-vf-build-message]');
         var refresh = progress.querySelector('[data-vf-build-refresh]');
         if (title) {
-            title.textContent = progress.getAttribute('data-vf-complete-title') || '';
+            title.textContent = progress.getAttribute(failed ? 'data-vf-failed-title' : 'data-vf-complete-title') || '';
         }
         if (message) {
-            message.textContent = progress.getAttribute('data-vf-complete-hint') || '';
+            message.textContent = progress.getAttribute(failed ? 'data-vf-failed-hint' : 'data-vf-complete-hint') || '';
         }
         if (refresh) {
             refresh.hidden = false;

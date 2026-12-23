@@ -36,6 +36,15 @@
             <?php $this->_('VirtfusionDirectProvisioningMod.sync.to_official'); ?>
         </button>
         <?php $this->Form->end(); ?>
+
+        <?php $this->Form->create(); ?>
+        <?php $this->Form->fieldHidden('sync_action', 'resume_fields'); ?>
+        <button type="submit" class="btn btn-outline-secondary" onclick="return confirm('<?php echo $this->Html->safe(
+            $this->_('VirtfusionDirectProvisioningMod.sync.confirm.resume_fields', true)
+        ); ?>');">
+            <?php $this->_('VirtfusionDirectProvisioningMod.sync.resume_fields'); ?>
+        </button>
+        <?php $this->Form->end(); ?>
     </div>
 </div>
 

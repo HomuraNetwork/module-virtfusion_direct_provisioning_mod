@@ -8,16 +8,40 @@
     <dl class="row">
         <dt class="col-sm-3"><?php $this->_('VirtfusionDirectProvisioningMod.traffic_block_info.operation_status'); ?></dt>
         <dd class="col-sm-9"><?php echo $this->Html->safe($operation['status'] ?? 'pending'); ?></dd>
+        <?php if (!empty($operation['server_id'])) { ?>
+            <dt class="col-sm-3"><?php $this->_('VirtfusionDirectProvisioningMod.traffic_block_info.server_id'); ?></dt>
+            <dd class="col-sm-9"><?php echo (int) $operation['server_id']; ?></dd>
+            <dt class="col-sm-3"><?php $this->_('VirtfusionDirectProvisioningMod.traffic_block_info.amount'); ?></dt>
+            <dd class="col-sm-9"><?php echo (int) ($operation['amount'] ?? 0);
+                echo [1000000000 => ' GB', 1073741824 => ' GiB'][(int) ($operation['bytes_per_gb'] ?? 0)] ?? ''; ?></dd>
+            <dt class="col-sm-3"><?php $this->_('VirtfusionDirectProvisioningMod.traffic_block_info.period'); ?></dt>
+            <dd class="col-sm-9"><?php echo $this->Html->safe($operation['ends_at'] ?? ''); ?></dd>
+        <?php } ?>
+        <?php if (!empty($operation['block_id'])) { ?>
+            <dt class="col-sm-3"><?php $this->_('VirtfusionDirectProvisioningMod.traffic_block_info.block_id'); ?></dt>
+            <dd class="col-sm-9"><?php echo (int) $operation['block_id']; ?></dd>
+        <?php } ?>
         <?php if (!empty($operation['operation_key'])) { ?>
             <dt class="col-sm-3"><?php $this->_('VirtfusionDirectProvisioningMod.traffic_block_info.operation_key'); ?></dt>
             <dd class="col-sm-9"><code><?php echo $this->Html->safe($operation['operation_key']); ?></code></dd>
         <?php } ?>
     </dl>
 
-    <?php if (($operation['status'] ?? null) === 'provisioning_unknown') { ?>
+    <?php if (in_array($operation['status'] ?? null, ['submitting', 'provisioning_unknown'], true)) { ?>
         <div class="alert alert-warning">
             <?php $this->_('VirtfusionDirectProvisioningMod.traffic_block.reconcile_help'); ?>
         </div>
+        <?php $this->Form->create(); ?>
+        <div class="input-group mb-3">
+            <label class="input-group-text" for="vfBlockId"><?php $this->_('VirtfusionDirectProvisioningMod.traffic_block_info.block_id'); ?></label>
+            <input type="number" name="block_id" min="1" required class="form-control" id="vfBlockId">
+            <?php $this->Form->fieldSubmit(
+                'link_block',
+                $this->_('VirtfusionDirectProvisioningMod.traffic_block.link', true),
+                ['class' => 'btn btn-outline-primary']
+            ); ?>
+        </div>
+        <?php $this->Form->end(); ?>
         <?php $this->Form->create(); ?>
         <?php $this->Form->fieldSubmit(
             'confirm_absent',

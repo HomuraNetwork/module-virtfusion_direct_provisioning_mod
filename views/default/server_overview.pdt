@@ -1,12 +1,13 @@
 <?php
 $vf_empty = $empty_value ?? '—';
+$traffic_display = ($traffic_display ?? []) + array_fill_keys(
+    ['used', 'limit', 'in', 'out', 'sum', 'server', 'blocks', 'reset'], $vf_empty
+) + ['percent' => null];
 $vf_memory = $vf_empty;
 if (isset($server_info->memory) && is_numeric($server_info->memory)) {
     $vf_memory_gb = (float) $server_info->memory / 1024;
     $vf_memory = rtrim(rtrim(number_format($vf_memory_gb, 2, '.', ''), '0'), '.') . ' GB';
 }
-$vf_traffic_used = $server_info->traffic_used_display
-    ?? (isset($server_info->traffic_used) ? $server_info->traffic_used . ' GB' : $vf_empty);
 $vf_resources = [
     'cpu' => [
         'icon' => 'fa-microchip',
@@ -30,7 +31,6 @@ $vf_resources = [
 .vf-server-overview-section + .vf-server-overview-section { border-top: 1px solid #dee2e6; }
 .vf-server-stat { min-width: 0; min-height: 5.25rem; padding: 0.75rem; background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 0.25rem; }
 .vf-server-resource-stat { min-height: 7rem; }
-.vf-server-resource-stat.vf-server-stat-warning { border-color: #dc3545; background: #fff8f8; }
 .vf-server-stat-heading { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.45rem; }
 .vf-server-stat-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 1.6rem; height: 1.6rem; color: #495057; background: #e9ecef; border-radius: 50%; }
 .vf-server-stat-value { overflow-wrap: anywhere; font-size: 1.1rem; font-weight: 600; }
@@ -39,7 +39,6 @@ $vf_resources = [
 .vf-server-meter-slot .progress { height: 0.4rem; }
 .vf-server-meter-memory .progress-bar { background-color: #198754; }
 .vf-server-meter-disk .progress-bar { background-color: #6c757d; }
-.vf-server-disk-warning { margin-top: 0.65rem; padding-top: 0.65rem; border-top: 1px solid #f1aeb5; color: #842029; font-size: 0.8rem; }
 .vf-server-detail-row { display: flex; justify-content: space-between; gap: 1rem; padding-top: 0.75rem; }
 .vf-server-detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 1.5rem; }
 .vf-traffic-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 1rem; border: 1px solid #e9ecef; border-radius: 0.25rem; background: #f8f9fa; }
@@ -77,9 +76,8 @@ $vf_resources = [
         </div>
         <div class="row g-2">
             <?php foreach ($vf_resources as $vf_resource_key => $vf_resource) { ?>
-            <?php $vf_disk_warning = $vf_resource_key === 'disk' && !empty($storage_mismatch); ?>
             <div class="col-12 col-sm-4">
-                <div class="vf-server-stat vf-server-resource-stat h-100 <?php echo $vf_disk_warning ? 'vf-server-stat-warning' : ''; ?>">
+                <div class="vf-server-stat vf-server-resource-stat h-100">
                     <div class="vf-server-stat-heading">
                         <span class="vf-server-stat-icon" aria-hidden="true"><i class="fas <?php echo $vf_resource['icon']; ?>"></i></span>
                         <span class="small text-muted"><?php $this->_('VirtfusionDirectProvisioningMod.service_info.' . $vf_resource_key); ?></span>
@@ -95,21 +93,6 @@ $vf_resources = [
                                 <div class="progress-bar" data-vf-resource-progress-bar style="width: <?php echo is_numeric($vf_usage) ? (float) $vf_usage : 0; ?>%"></div>
                             </div>
                     </div>
-                    <?php if ($vf_disk_warning) { ?>
-                        <div class="vf-server-disk-warning">
-                            <?php echo $this->Html->safe(Language::_(
-                                'VirtfusionDirectProvisioningMod.storage.disk_mismatch',
-                                true,
-                                $storage_mismatch->expected,
-                                $storage_mismatch->actual
-                            )); ?>
-                            <?php if (!empty($support_ticket_url)) { ?>
-                                <a href="<?php echo $this->Html->safe($support_ticket_url); ?>" class="btn btn-danger btn-sm mt-2">
-                                    <?php $this->_('VirtfusionDirectProvisioningMod.storage.open_ticket'); ?>
-                                </a>
-                            <?php } ?>
-                        </div>
-                    <?php } ?>
                 </div>
             </div>
             <?php } ?>
@@ -120,10 +103,8 @@ $vf_resources = [
         <div class="d-flex justify-content-between align-items-center mb-2">
             <strong><?php $this->_('VirtfusionDirectProvisioningMod.service_info.traffic_bandwidth'); ?></strong>
             <span class="small text-muted">
-                <span data-vf-traffic="used"><?php echo $this->Html->safe($vf_traffic_used); ?></span> /
-                <span data-vf-traffic="limit"><?php echo isset($server_info->traffic_total)
-                    ? $this->Html->safe($server_info->traffic_total) . ' GB'
-                    : $vf_empty; ?></span>
+                <span data-vf-traffic="used"><?php echo $this->Html->safe($traffic_display['used']); ?></span> /
+                <span data-vf-traffic="limit"><?php echo $this->Html->safe($traffic_display['limit']); ?></span>
             </span>
         </div>
             <div class="progress mb-3" data-vf-traffic-progress style="height: 0.5rem;" <?php echo isset($server_info->traffic_percent) ? '' : 'hidden'; ?>>
@@ -131,9 +112,9 @@ $vf_resources = [
             </div>
         <div class="vf-traffic-totals">
             <?php foreach ([
-                'traffic_in' => $server_info->traffic_in_display ?? $vf_empty,
-                'traffic_out' => $server_info->traffic_out_display ?? $vf_empty,
-                'traffic_sum' => $vf_traffic_used
+                'traffic_in' => $traffic_display['in'],
+                'traffic_out' => $traffic_display['out'],
+                'traffic_sum' => $traffic_display['sum']
             ] as $vf_traffic_key => $vf_traffic_value) { ?>
             <div class="vf-traffic-total">
                 <span class="small text-muted"><?php $this->_('VirtfusionDirectProvisioningMod.service_info.' . $vf_traffic_key); ?></span>
@@ -144,19 +125,15 @@ $vf_resources = [
         <div class="vf-server-detail-grid">
             <div class="vf-server-detail-row">
                 <span class="text-muted"><?php $this->_('VirtfusionDirectProvisioningMod.service_info.traffic_server'); ?></span>
-                <strong data-vf-traffic="server"><?php echo isset($server_info->traffic_server)
-                    ? $this->Html->safe($server_info->traffic_server) . ' GB'
-                    : $vf_empty; ?></strong>
+                <strong data-vf-traffic="server"><?php echo $this->Html->safe($traffic_display['server']); ?></strong>
             </div>
             <div class="vf-server-detail-row">
                 <span class="text-muted"><?php $this->_('VirtfusionDirectProvisioningMod.service_info.traffic_blocks'); ?></span>
-                <strong data-vf-traffic="blocks"><?php echo $this->Html->safe($server_info->traffic_blocks ?? 0); ?> GB</strong>
+                <strong data-vf-traffic="blocks"><?php echo $this->Html->safe($traffic_display['blocks']); ?></strong>
             </div>
             <div class="vf-server-detail-row">
                 <span class="text-muted"><?php $this->_('VirtfusionDirectProvisioningMod.service_info.traffic_resets'); ?></span>
-                <strong data-vf-traffic="reset"><?php echo !empty($server_info->traffic_reset)
-                    ? $this->Html->safe($this->Date->cast($server_info->traffic_reset, 'M j, Y'))
-                    : $vf_empty; ?></strong>
+                <strong data-vf-traffic="reset"><?php echo $this->Html->safe($traffic_display['reset']); ?></strong>
             </div>
         </div>
     </section>

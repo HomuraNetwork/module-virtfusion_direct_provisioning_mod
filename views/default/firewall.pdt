@@ -1,0 +1,209 @@
+<?php
+$esc = fn($value) => $this->Html->safe((string) $value);
+$t = fn($key) => $esc(Language::_('VirtfusionDirectProvisioningMod.firewall.' . $key, true));
+?>
+<div class="vf-firewall">
+    <?php if (isset($notice)) { ?>
+        <div class="alert alert-<?php echo $esc($level); ?>" role="alert">
+            <?php echo $t($notice); if (!empty($http)) { echo ' HTTP ' . (int) $http; } ?>
+        </div>
+    <?php } ?>
+    <?php if (!empty($refresh_failed)) { ?>
+        <div class="alert alert-warning"><?php echo $t('unavailable'); ?></div>
+    <?php } ?>
+    <?php if (!empty($admin) || isset($nic, $rules)) {
+        $nic = $nic ?? null;
+        $start = function ($op, $ruleId = null) use ($nic) {
+            $this->Form->create(null, ['class' => 'd-inline-block mb-1']);
+            $this->Form->fieldHidden('vf_op', $op);
+            if ($nic && !in_array($op, ['grant', 'revoke'], true)) {
+                $this->Form->fieldHidden('vf_nic', $nic->tag);
+                $this->Form->fieldHidden('vf_interface_id', (string) $nic->id);
+            }
+            if ($ruleId !== null) {
+                $this->Form->fieldHidden('rule_id', (string) $ruleId);
+            }
+        };
+        $button = function ($op, $ruleId = null, $confirm = false) use ($start, $t) {
+            $start($op, $ruleId); ?>
+            <button type="submit" class="btn btn-sm btn-outline-<?php echo $confirm ? 'danger' : 'primary'; ?>"
+                <?php if ($confirm) { ?>data-message="<?php echo $t('confirm_' . $op); ?>" onclick="return confirm(this.dataset.message)"<?php } ?>>
+                <?php echo $t($op); ?>
+            </button>
+            <?php $this->Form->end();
+        };
+        $state = fn($value) => is_bool($value) ? $t($value ? 'on' : 'off') : '—';
+    ?>
+    <div class="d-flex flex-wrap align-items-center justify-content-between mb-3">
+        <strong><?php echo $t('title'); ?></strong>
+        <?php if ($admin) { ?>
+            <div>
+                <?php echo $t('owner') . ' · ' . $state($owner); ?>
+                <?php if (is_bool($owner)) { $button($owner ? 'revoke' : 'grant', null, true); } ?>
+            </div>
+        <?php } ?>
+    </div>
+    <?php } ?>
+    <?php if (isset($nic, $rules)) { ?>
+    <div class="card mb-3">
+        <div class="card-body">
+            <?php $this->Form->create(null, ['class' => 'd-flex flex-wrap gap-2 align-items-center mb-3']); ?>
+            <label class="mb-0" for="vf-nic"><?php echo $t('interface'); ?></label>
+            <select id="vf-nic" name="vf_nic" class="form-control form-select w-auto">
+                <?php foreach ($nics as $item) { ?>
+                    <option value="<?php echo $esc($item->tag); ?>" <?php echo $nic->tag === $item->tag ? 'selected' : ''; ?>>
+                        <?php echo $t($item->role) . ' · ' . $esc($item->name ?: $item->tag); ?>
+                    </option>
+                <?php } ?>
+            </select>
+            <button class="btn btn-sm btn-outline-secondary" type="submit"><?php echo $t('view'); ?></button>
+            <?php $this->Form->end(); ?>
+            <strong class="me-2"><?php echo $t('title') . ' · ' . $state($nic->enabled); ?></strong>
+            <?php if ($switchable) { $button($nic->enabled ? 'disable' : 'enable', null, true); } ?>
+            <?php if ($nic->pending === true) { ?>
+                <span class="badge bg-warning text-dark"><?php echo $t('pending'); ?></span>
+            <?php } ?>
+            <?php if ($nic->pending === true || $admin) { $button('apply', null, true); } ?>
+            <?php if ($native) { $button('counters'); } ?>
+            <p class="small text-muted mt-2 mb-0"><?php echo $t('help'); ?></p>
+        </div>
+    </div>
+    <div class="table-responsive mb-3">
+        <table class="table align-middle mb-0">
+            <thead><tr>
+                <?php foreach (['priority', 'match', 'source', 'destination', 'rule_action', 'status'] as $key) { ?>
+                    <th><?php echo $t($key); ?></th>
+                <?php } ?>
+                <?php if ($counters !== null) { ?><th><?php echo $t('matched'); ?></th><?php } ?>
+                <th><?php echo $t('actions'); ?></th>
+            </tr></thead>
+            <tbody>
+            <?php if (!$rules) { ?>
+                <tr><td colspan="8" class="text-muted text-center py-4"><?php echo $t('empty'); ?></td></tr>
+            <?php } ?>
+            <?php foreach ($rules as $rule) {
+                $managed = ($rule->locked ?? null) !== false || isset($rule->rulesetId);
+                $rid = (int) $rule->id; ?>
+                <tr>
+                    <td><?php echo $esc($rule->priority ?? '—'); ?><br><small class="text-muted">#<?php echo $rid; ?></small></td>
+                    <td>
+                        <?php echo $esc(strtoupper($rule->protocol ?? '') . ' · IPv' . ($rule->ipType ?? '')); ?>
+                        <br><?php echo $esc($rule->direction ?? ''); ?>
+                        <?php if (isset($rule->icmp->type)) { ?><br>ICMP <?php echo (int) $rule->icmp->type . '/' . $esc($rule->icmp->code ?? '*'); } ?>
+                        <?php if (!empty($rule->note)) { ?><div class="small text-muted text-break"><?php echo $esc($rule->note); ?></div><?php } ?>
+                    </td>
+                    <?php foreach (['source', 'destination'] as $side) { ?>
+                        <td class="text-break">
+                            <?php echo $esc($rule->{$side . 'Address'} ?? '*'); ?>
+                            <?php if (isset($rule->{$side . 'Port'})) { ?><br><?php echo $t('port') . ' ' . $esc($rule->{$side . 'Port'}); } ?>
+                        </td>
+                    <?php } ?>
+                    <td><?php echo $esc($rule->action ?? ''); ?>
+                        <?php if (isset($rule->rateLimit->rate)) { ?>
+                            <div class="small"><?php echo (int) $rule->rateLimit->rate . '/' . $esc($rule->rateLimit->per ?? ''); ?>
+                            <?php if (!empty($rule->rateLimit->perSource)) { echo $t('per_source'); } ?>
+                            <?php if (isset($rule->rateLimit->burst)) { echo $t('burst') . ' ' . (int) $rule->rateLimit->burst; } ?></div>
+                        <?php } ?>
+                    </td>
+                    <td><?php echo $state($rule->enabled ?? null); ?>
+                        <?php if ($managed) { ?><div class="small"><?php echo $t('managed'); ?></div><?php } ?>
+                        <?php if (!$native && ($rule->engine ?? '') === 'native') { ?><div class="text-warning"><?php echo $t('native_only'); ?></div><?php } ?>
+                    </td>
+                    <?php if ($counters !== null) {
+                        $hit = $counters[$rid]->matched ?? null; ?>
+                        <td><?php echo $hit ? (int) $hit->packets . ' / ' . (int) $hit->bytes : '—'; ?></td>
+                    <?php } ?>
+                    <td>
+                        <?php if ($admin || !$managed) {
+                            if (is_bool($rule->enabled ?? null)) {
+                                $button($rule->enabled ? 'rule_off' : 'rule_on', $rid);
+                            }
+                            $button('delete', $rid, true);
+                        } ?>
+                    </td>
+                </tr>
+            <?php } ?>
+            </tbody>
+        </table>
+    </div>
+    <details class="card mb-3 p-3" <?php echo ($notice ?? '') === 'invalid' ? 'open' : ''; ?>>
+        <summary class="fw-bold"><?php echo $t('add'); ?></summary>
+        <?php $start('add'); ?>
+        <div class="row g-2 mt-1">
+            <?php
+            $options = [
+                'direction' => ['in', 'out', 'both'],
+                'rule_action' => $native ? ['allow', 'deny', 'reject'] : ['allow', 'deny'],
+                'protocol' => array_merge(['tcp', 'udp', 'sctp', 'icmp', 'all'], $native ? ['gre', 'esp', 'ah', 'ipip', 'l2tp'] : []),
+                'ipType' => ['4', '6']
+            ];
+            foreach ($options as $name => $choices) { ?>
+                <label class="col-sm-3"><?php echo $t($name); ?>
+                    <select class="form-control form-select" name="<?php echo $name; ?>">
+                        <?php foreach ($choices as $choice) { ?>
+                            <option value="<?php echo $choice; ?>" <?php echo ($draft[$name] ?? '') === $choice ? 'selected' : ''; ?>><?php echo $name === 'ipType' ? 'IPv' . $choice : strtoupper($choice); ?></option>
+                        <?php } ?>
+                    </select>
+                </label>
+            <?php } ?>
+            <?php foreach (['source', 'destination'] as $side) { ?>
+                <label class="col-sm-4"><?php echo $t($side); ?>
+                    <input class="form-control" name="<?php echo $side; ?>Address" value="<?php echo $esc($draft[$side . 'Address'] ?? ''); ?>" placeholder="IP / CIDR">
+                </label>
+                <label class="col-sm-2"><?php echo $t('port'); ?>
+                    <input class="form-control" name="<?php echo $side; ?>Port" value="<?php echo $esc($draft[$side . 'Port'] ?? ''); ?>" placeholder="443">
+                </label>
+            <?php } ?>
+            <label class="col-sm-3"><?php echo $t('priority'); ?>
+                <input class="form-control" name="priority" type="number" min="500" max="1000" required value="<?php echo $esc($draft['priority'] ?? '500'); ?>">
+            </label>
+            <label class="col-sm-6"><?php echo $t('note'); ?>
+                <input class="form-control" name="note" maxlength="255" value="<?php echo $esc($draft['note'] ?? ''); ?>">
+            </label>
+            <?php if ($admin) { ?>
+                <label class="col-sm-3"><?php echo $t('locked'); ?>
+                    <select class="form-control form-select" name="locked">
+                        <option value="1"><?php echo $t('on'); ?></option>
+                        <option value="0" <?php echo ($draft['locked'] ?? '') === '0' ? 'selected' : ''; ?>><?php echo $t('off'); ?></option>
+                    </select>
+                </label>
+            <?php } ?>
+        </div>
+        <?php if ($native) { ?>
+            <details class="my-2">
+                <summary><?php echo $t('advanced'); ?></summary>
+                <div class="row g-2">
+                    <?php foreach (['icmp_type', 'icmp_code', 'rate', 'burst'] as $field) {
+                        $icmp = str_starts_with($field, 'icmp'); ?>
+                        <label class="col-sm-2"><?php echo $t($field); ?>
+                            <input class="form-control" type="number" min="<?php echo $icmp ? 0 : 1; ?>"
+                                max="<?php echo $icmp ? 255 : 100000; ?>" name="<?php echo $field; ?>" value="<?php echo $esc($draft[$field] ?? ''); ?>">
+                        </label>
+                    <?php } ?>
+                    <label class="col-sm-2"><?php echo $t('per'); ?>
+                        <select name="per" class="form-control form-select">
+                            <option value="second"><?php echo $t('second'); ?></option>
+                            <option value="minute" <?php echo ($draft['per'] ?? '') === 'minute' ? 'selected' : ''; ?>><?php echo $t('minute'); ?></option>
+                        </select>
+                    </label>
+                    <label class="col-sm-2 align-self-end"><input type="checkbox" name="perSource" value="1" <?php echo isset($draft['perSource']) ? 'checked' : ''; ?>> <?php echo $t('per_source'); ?></label>
+                </div>
+            </details>
+        <?php } ?>
+        <p class="small text-muted mt-2"><?php echo $t('rule_help'); ?></p>
+        <button type="submit" class="btn btn-primary"><?php echo $t('add'); ?></button>
+        <?php $this->Form->end(); ?>
+    </details>
+    <?php if ($admin) { ?>
+        <details class="card p-3">
+            <summary class="fw-bold"><?php echo $t('attach'); ?></summary>
+            <p class="text-muted small mt-2"><?php echo $t('attach_help'); ?></p>
+            <?php $start('attach'); ?>
+            <label><?php echo $t('ruleset_id'); ?> <input class="form-control" type="number" min="1" required name="ruleset_id"></label>
+            <button class="btn btn-outline-primary" type="submit" data-message="<?php echo $t('confirm_attach'); ?>"
+                onclick="return confirm(this.dataset.message)"><?php echo $t('attach'); ?></button>
+            <?php $this->Form->end(); ?>
+        </details>
+    <?php } ?>
+    <?php } ?>
+</div>
