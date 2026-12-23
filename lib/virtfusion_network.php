@@ -16,7 +16,7 @@ trait VirtfusionModNetwork
         $result = (object) [
             'ipv4' => [], 'ipv4_ids' => [], 'primary_candidates' => [], 'main_ipv4' => '', 'ipv6_blocks' => [],
             'ipv6_available_blocks' => [], 'ipv6_manageable' => false, 'ipv6_assigned' => false,
-            'ipv6_host_available' => false, 'ipv6_available' => false
+            'ipv6_host_available' => false, 'ipv6_available' => false, 'ipv6_entries' => []
         ];
         $interfaces = array_merge(
             $this->orderedNetworkItems((array) ($network->interfaces ?? [])),
@@ -43,6 +43,11 @@ trait VirtfusionModNetwork
                     $result->ipv4_ids[$address] = (int) $ip->id;
                 }
             }
+            $primary_interface = $index === 0 && !empty($network->interfaces);
+            $interface_ref = $primary_interface ? 'primary'
+                : (is_scalar($interface->tag ?? null)
+                    && preg_match('/^[0-9]{10}$/D', (string) $interface->tag)
+                    ? (string) $interface->tag : 'secondary');
             foreach (($interface->ipv6 ?? []) as $ip) {
                 $subnet = trim((string) ($ip->subnet ?? ''));
                 $cidr = filter_var($ip->cidr ?? null, FILTER_VALIDATE_INT,
@@ -51,12 +56,20 @@ trait VirtfusionModNetwork
                     continue;
                 }
                 $block = $subnet . '/' . $cidr;
+                $ipv6_enabled = !isset($ip->enabled) || $this->boolValue($ip->enabled);
                 $result->ipv6_available_blocks[] = $block;
+                $result->ipv6_entries[] = (object) [
+                    'id' => (int) ($ip->id ?? 0),
+                    'block' => $block,
+                    'enabled' => $ipv6_enabled,
+                    'interface' => $interface_ref,
+                    'primary' => $primary_interface
+                ];
                 if ($enabled && isset($ip->enabled)) {
                     $result->ipv6_manageable = true;
-                    if ($this->boolValue($ip->enabled)) {
-                        $result->ipv6_blocks[] = $block;
-                    }
+                }
+                if ($enabled && $ipv6_enabled) {
+                    $result->ipv6_blocks[] = $block;
                 }
             }
         }
@@ -245,6 +258,101 @@ trait VirtfusionModNetwork
             }
         }
         return '';
+    }
+
+    private function saveIpv6Cidr($service, $cidr)
+    {
+        Loader::loadModels($this, ['Services']);
+        $this->Services->editField($service->id, [
+            'key' => 'virtfusion_ipv6_cidr',
+            'value' => (string) $cidr,
+            'encrypted' => false
+        ]);
+        return $this->Services->errors()
+            ? Language::_('VirtfusionDirectProvisioningMod.ipAddresses.update_failed', true) : '';
+    }
+
+    private function setIpv6Enabled($package, $service, $enable)
+    {
+        $context = $this->toolsContext($package, $service);
+        if (!$context) {
+            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_unavailable', true);
+        }
+        [$row, $id, $api] = $context;
+        $lock = null;
+        try {
+            $lock = $this->acquireOperationLock('ipv6', $row->id, $id);
+            if (!$lock) {
+                return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_busy', true);
+            }
+            $server = $this->toolsData($api->get($id));
+            if ((int) ($server->id ?? 0) !== $id) {
+                return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_unavailable', true);
+            }
+            $network = $this->serverNetwork($server->network ?? null);
+            $network->ipv6_assigned = !empty($network->ipv6_available_blocks);
+            $host_available = $network->ipv6_assigned || $this->hostHasIpv6($api, $server);
+
+            if ($enable) {
+                if (!empty($network->ipv6_blocks)) {
+                    return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_already_enabled', true);
+                }
+                if (!$host_available) {
+                    return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_unavailable', true);
+                }
+                $reply = $api->attachIpv6($id, 'primary');
+                $success = $this->apiRequestSucceeded($reply, [201]);
+                $this->log($row->meta->hostname . '| enable ipv6', $this->httpSummary($reply)
+                    . '; server=' . $id, 'output', $success);
+                if (!$success) {
+                    return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_enable_failed', true);
+                }
+            } else {
+                $entries = array_filter($network->ipv6_entries, static fn($entry) => (int) ($entry->id ?? 0) > 0);
+                if (empty($entries)) {
+                    return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_not_enabled', true);
+                }
+                $by_interface = [];
+                foreach ($entries as $entry) {
+                    $by_interface[$entry->interface][] = (int) $entry->id;
+                }
+                foreach ($by_interface as $interface => $ids) {
+                    $reply = $api->detachIpv6($id, $interface, $ids);
+                    $success = $this->apiRequestSucceeded($reply, [204]);
+                    $this->log($row->meta->hostname . '| disable ipv6', $this->httpSummary($reply)
+                        . '; server=' . $id . '; interface=' . $interface, 'output', $success);
+                    if (!$success) {
+                        return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_disable_failed', true);
+                    }
+                }
+            }
+
+            $after_response = $api->get($id);
+            $after = $this->apiRequestSucceeded($after_response, [200])
+                ? (json_decode((string) ($after_response['response'] ?? ''))->data ?? null) : null;
+            if (!is_object($after) || (int) ($after->id ?? 0) !== $id) {
+                return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_refresh_failed', true);
+            }
+            $after_network = $this->serverNetwork($after->network ?? null);
+            if ($enable && empty($after_network->ipv6_available_blocks)) {
+                return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_refresh_failed', true);
+            }
+            if (!$enable && !empty($after_network->ipv6_entries)) {
+                return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_refresh_failed', true);
+            }
+            $cidr = $enable
+                ? ($after_network->ipv6_blocks[0] ?? ($after_network->ipv6_available_blocks[0] ?? ''))
+                : ($after_network->ipv6_blocks[0] ?? '');
+            $error = $this->saveIpv6Cidr($service, $cidr);
+            return $error;
+        } catch (\Throwable $e) {
+            $this->setModuleActionException($row, 'ipv6 action', $e);
+            return Language::_('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_refresh_failed', true);
+        } finally {
+            if ($lock) {
+                $this->releaseOperationLock($lock);
+            }
+        }
     }
 
     private function adjustIpAddresses($module_row, $service_fields, $vars, $package, $service)

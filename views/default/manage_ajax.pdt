@@ -200,7 +200,6 @@
         updateAddressList(current, 'ipv6', state.network && state.network.ipv6);
         setText(current, '[data-vf-network-speed="in"]', state.network && state.network.in);
         setText(current, '[data-vf-network-speed="out"]', state.network && state.network.out);
-        setText(current, '[data-vf-firewall-summary]', state.firewallSummary || '');
         var ipv6Action = current.querySelector('[data-vf-ipv6-choice-open]');
         var ipv6Note = current.querySelector('[data-vf-ipv6-available-note]');
         var ipv6Empty = current.querySelector('[data-vf-network-empty="ipv6"]');
@@ -234,10 +233,21 @@
         });
         if (ipv6Action) {
             ipv6Action.hidden = !ipv6Available;
-            ipv6Action.disabled = !!state.tasksLocked
-                || ipv6Action.getAttribute('data-vf-template-available') !== 'true';
+            ipv6Action.disabled = !!state.tasksLocked;
             var ipv6Mode = ipv6Enabled ? 'disable' : 'enable';
             ipv6Action.setAttribute('data-vf-ipv6-choice-action', ipv6Mode);
+            ipv6Action.setAttribute('data-vf-confirm',
+                ipv6Action.getAttribute(ipv6Mode === 'disable' ? 'data-vf-confirm-disable' : 'data-vf-confirm-enable') || '');
+            if (ipv6Enabled) {
+                ipv6Action.setAttribute('data-vf-confirm-danger', 'true');
+            } else {
+                ipv6Action.removeAttribute('data-vf-confirm-danger');
+            }
+            var ipv6Form = ipv6Action.closest('form');
+            var ipv6ActionValue = ipv6Form && ipv6Form.querySelector('[data-vf-ipv6-action-value]');
+            if (ipv6ActionValue) {
+                ipv6ActionValue.value = ipv6Enabled ? 'disable_ipv6' : 'enable_ipv6';
+            }
             var ipv6Label = ipv6Action.querySelector('[data-vf-ipv6-action-label]');
             if (ipv6Label) {
                 var labelText = ipv6Action.getAttribute(ipv6Mode === 'disable' ? 'data-vf-label-disable' : 'data-vf-label-enable');

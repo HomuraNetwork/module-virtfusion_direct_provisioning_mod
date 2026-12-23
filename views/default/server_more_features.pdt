@@ -2,9 +2,6 @@
     <div class="mb-2">
         <strong id="virtfusionMoreFeaturesHeading"><?php $this->_('VirtfusionDirectProvisioningMod.tabManage.more_features'); ?></strong>
     </div>
-    <div class="small text-muted mb-2" data-vf-firewall-summary><?php
-        echo $this->Html->safe($server_info->firewall_summary ?? '');
-    ?></div>
     <div class="vf-server-action-list">
         <div class="vf-server-action-item">
             <?php if (isset($admin_server_url)) { ?>

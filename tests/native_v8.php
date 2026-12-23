@@ -299,6 +299,10 @@ assertSameValue(['servers/42/interfaces/0123456789/ipv4', 'DELETE', ['ids' => [8
 assertSameValue(['servers/42/interfaces/primary/ipv4', 'POST', ['quantity' => 2]],
     $commands->attachIpv4(42, 2), 'VF 8 attach payload.');
 assertSameValue(['servers/42/interfaces', 'GET', []], $commands->getInterfaces(42), 'VF 8 inventory endpoint.');
+assertSameValue(['servers/42/interfaces/primary/ipv6', 'POST', []], $commands->attachIpv6(42),
+    'VF 8 attach IPv6 subnet endpoint.');
+assertSameValue(['servers/42/interfaces/primary/ipv6', 'DELETE', ['ids' => [300]]],
+    $commands->detachIpv6(42, 'primary', [300]), 'VF 8 detach IPv6 subnet endpoint.');
 
 $vf->failRefresh = false;
 $vf->calls = [];
@@ -321,6 +325,67 @@ assertSameValue('', callPrivate($native, 'removeIPAddress', [$plan, $existing, [
 $partialPrimary = callPrivate($native, 'serverNetwork', [json_decode('{"interfaces":[{"enabled":true,"ipv4":[{"address":"192.0.2.1","id":1,"order":1,"enabled":false},{"address":"192.0.2.2","id":2,"order":2,"enabled":true},{"address":"192.0.2.3","id":3,"order":3,"enabled":true}]}]}')]);
 assertSameValue('192.0.2.2', $partialPrimary->main_ipv4, 'Skip disabled addresses when choosing the primary IPv4.');
 assertSameValue(['192.0.2.3'], $partialPrimary->primary_candidates, 'Keep the remaining enabled addresses selectable.');
+$ipv6Api = new class {
+    public $calls = [];
+    public $subnets = [];
+    public $hostV6 = true;
+    public function get($id)
+    {
+        $this->calls[] = ['get', $id];
+        return ['info' => ['http_code' => 200], 'response' => json_encode(['data' => [
+            'id' => $id,
+            'hypervisorId' => 6,
+            'network' => ['interfaces' => [[
+                'enabled' => true,
+                'hypervisorNetwork' => 6,
+                'ipv6' => $this->subnets
+            ]]]
+        ]])];
+    }
+    public function getHypervisorIpBlocks($id)
+    {
+        return ['info' => ['http_code' => 200], 'response' => json_encode(['data' => $this->hostV6 ? [[
+            'type' => 6, 'enabled' => true, 'network' => ['id' => 6, 'primary' => true]
+        ]] : []])];
+    }
+    public function attachIpv6($id, $interface = 'primary')
+    {
+        $this->calls[] = ['attach', $id, $interface];
+        $this->subnets = [['id' => 300, 'subnet' => '2001:db8::', 'cidr' => 64, 'enabled' => true]];
+        return ['info' => ['http_code' => 201], 'response' => json_encode(['data' => []])];
+    }
+    public function detachIpv6($id, $interface, array $ids)
+    {
+        $this->calls[] = ['detach', $id, $interface, $ids];
+        $this->subnets = [];
+        return ['info' => ['http_code' => 204], 'response' => ''];
+    }
+};
+$savedNativeApi = $native->serverApi;
+$native->serverApi = $ipv6Api;
+$ipv6Service = (object) ['id' => 22, 'module_row_id' => 9, 'fields' => [
+    (object) ['key' => 'server_id', 'value' => '42']
+]];
+assertSameValue('', callPrivate($native, 'setIpv6Enabled', [$plan, $ipv6Service, true]),
+    'Enable IPv6 attaches a subnet through the new interface API.');
+assertSameValue(['attach', 42, 'primary'], $ipv6Api->calls[1], 'Use the documented interface IPv6 attach route.');
+assertSameValue('2001:db8::/64', $native->Services->writes['virtfusion_ipv6_cidr'],
+    'Save the attached IPv6 CIDR to the service snapshot.');
+$ipv6Api->calls = [];
+assertSameValue('', callPrivate($native, 'setIpv6Enabled', [$plan, $ipv6Service, false]),
+    'Disable IPv6 detaches the server IPv6 subnets.');
+assertSameValue(['detach', 42, 'primary', [300]], $ipv6Api->calls[1],
+    'Use the documented interface IPv6 detach route and subnet ID.');
+assertSameValue('', $native->Services->writes['virtfusion_ipv6_cidr'], 'Clear the IPv6 snapshot after detach.');
+$ipv6Api->calls = [];
+$ipv6Api->subnets = [['id' => 300, 'subnet' => '2001:db8::', 'cidr' => 64, 'enabled' => true]];
+assertSameValue('VirtfusionDirectProvisioningMod.ipAddresses.ipv6_already_enabled',
+    callPrivate($native, 'setIpv6Enabled', [$plan, $ipv6Service, true]),
+    'Already enabled IPv6 services cannot be enabled again.');
+assertSameValue(false, in_array('attach', array_column($ipv6Api->calls, 0), true),
+    'Reject a repeated enable before calling the API.');
+$native->serverApi = $savedNativeApi;
+
 $hostV6 = new class {
     public function getHypervisorIpBlocks($id)
     {

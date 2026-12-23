@@ -1823,7 +1823,9 @@ assertSameValue(
         && strpos($network_template, 'data-vf-ipv6-choice-open') !== false
         && strpos($network_template, '$vf_ipv6_available') !== false
         && strpos($manage_ajax_template, 'state.network.ipv6Available') !== false
-        && strpos($network_template, 'virtfusionOsInstallers') !== false
+        && strpos($network_template, 'virtfusionOsInstallers') === false
+        && strpos($network_template, 'enable_ipv6') !== false
+        && strpos($network_template, 'disable_ipv6') !== false
         && strpos($network_template, 'port_speed_inbound') !== false
         && strpos($network_template, 'port_speed_outbound') !== false
         && strpos($network_template, "['main', 'base', 'extra', 'ipv6']") === false,

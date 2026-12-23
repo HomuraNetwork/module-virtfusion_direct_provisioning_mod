@@ -256,6 +256,18 @@ class VirtfusionServer
             'DELETE', ['ids' => array_values(array_map('intval', $ids))]);
     }
 
+    public function attachIpv6($serverId, $interface = 'primary')
+    {
+        return $this->api->submit('servers/' . (int) $serverId . '/interfaces/' . rawurlencode($interface) . '/ipv6',
+            'POST', []);
+    }
+
+    public function detachIpv6($serverId, $interface, array $ids)
+    {
+        return $this->api->submit('servers/' . (int) $serverId . '/interfaces/' . rawurlencode($interface) . '/ipv6',
+            'DELETE', ['ids' => array_values(array_map('intval', $ids))]);
+    }
+
     public function addIpv4Qty($serverId, $qty, $interface = 'primary')
     {
         $vars = [
