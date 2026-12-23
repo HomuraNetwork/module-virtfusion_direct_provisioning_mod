@@ -1,6 +1,6 @@
 {
     "name": "homuranetwork/virtfusion_direct_provisioning_mod",
-    "description": "A compatibility-focused VirtFusion provisioning module with pre-build, configurable resources, migration, and server management extensions.",
+    "description": "VirtFusion provisioning module for Blesta with extended server management, networking, firewall and traffic blocks.",
     "license": "MIT",
     "type": "blesta-module",
     "require": {
@@ -8,12 +8,16 @@
     },
     "authors": [
         {
-            "name": "Homura Network",
-            "homepage": "https://github.com/HomuraNetwork/module-virtfusion_direct_provisioning_mod"
+            "name": "VirtFusion",
+            "homepage": "https://virtfusion.com/"
         },
         {
-            "name": "VirtFusion",
-            "homepage": "https://docs.virtfusion.com/integrations/blesta"
+            "name": "Phillips Data, Inc.",
+            "homepage": "https://www.blesta.com/"
+        },
+        {
+            "name": "Homura Network",
+            "homepage": "https://github.com/HomuraNetwork/module-virtfusion_direct_provisioning_mod"
         }
     ]
 }

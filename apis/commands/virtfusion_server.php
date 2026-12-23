@@ -250,24 +250,4 @@ class VirtfusionServer
         return $this->api->submit('servers/' . (int) $serverId . '/interfaces/' . rawurlencode($interface) . '/ipv6',
             'POST', []);
     }
-
-
-    public function addIpv4Qty($serverId, $qty, $interface = 'primary')
-    {
-        $vars = [
-            'interface' => $interface,
-            'quantity' => (int) $qty
-        ];
-
-        return $this->api->submit('servers/' . $serverId . '/ipv4Qty', 'POST', $vars);
-    }
-
-    public function removeIpv4($serverId, array $ips)
-    {
-        $vars = [
-            'ip' => $ips
-        ];
-
-        return $this->api->submit('servers/' . $serverId . '/ipv4', 'DELETE', $vars);
-    }
 }
