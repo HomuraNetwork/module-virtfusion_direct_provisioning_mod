@@ -1953,7 +1953,8 @@ $resource_module->PackageOptions = new class {
             (object) ['id' => 12, 'name' => 'backupPlanId'],
             (object) ['id' => 13, 'name' => 'autoBuild'],
             (object) ['id' => 14, 'name' => 'networkSpeed'],
-            (object) ['id' => 15, 'name' => 'storage']
+            (object) ['id' => 15, 'name' => 'storage'],
+            (object) ['id' => 16, 'name' => 'cpuThrottle']
         ];
     }
 };
@@ -1962,19 +1963,14 @@ assertSameValue(true, strpos($hidden_options, '10') !== false, 'Service forms mu
 assertSameValue(true, strpos($hidden_options, '11') !== false, 'Service forms must hide the legacy VNC option.');
 assertSameValue(true, strpos($hidden_options, '13') !== false, 'Service forms must hide legacy autoBuild.');
 assertSameValue(true, strpos($hidden_options, '12') !== false, 'Legacy backup plan option must be hidden during creation.');
+assertSameValue(true, strpos($hidden_options, '16') !== false, 'Legacy cpuThrottle Configurable Option must be hidden during creation.');
 
 $edit_hidden_options = callPrivate($resource_module, 'provisioningOptionVisibilityHtml', [1, true]);
 assertSameValue(true, strpos($edit_hidden_options, '13') !== false, 'Service edits must hide legacy autoBuild.');
 assertSameValue(true, strpos($edit_hidden_options, '14') !== false, 'Service edits must hide create-only networkSpeed.');
 assertSameValue(true, strpos($edit_hidden_options, '12') !== false, 'Legacy backup plan option must stay hidden during service edits.');
+assertSameValue(true, strpos($edit_hidden_options, '16') !== false, 'Legacy cpuThrottle Configurable Option must stay hidden during service edits.');
 assertSameValue(false, strpos($edit_hidden_options, '15') !== false, 'Service edits must keep the storage option editable.');
-
-$no_build_vnc = callPrivate($resource_module, 'applyConfigurableServerOptions', [
-    $row,
-    (object) ['virtfusion_server_id' => 42, 'virtfusion_vnc' => 'false'],
-    ['configoptions' => ['vnc' => 'true']]
-]);
-assertSameValue('', $no_build_vnc['errors']['err_msg'], 'Services must ignore VNC config without an API call.');
 
 assertSameValue(false, str_contains($server_overview_template, 'storage_mismatch')
     || str_contains($server_overview_template, 'storage.open_ticket')
@@ -2009,11 +2005,26 @@ $provision_module->Input = new class {
 $provision_row = (object) ['id' => 9, 'meta' => (object) ['hostname' => 'vf.example']];
 $provision_service = (object) ['id' => 77];
 $provision_fields = (object) ['virtfusion_server_id' => '42'];
+$blank_provision = callPrivate($provision_module, 'applyProvisioningConfig', [
+    $provision_row, $provision_module->serverApi, 42, ''
+]);
+assertSameValue([], $blank_provision['fields'], 'A blank package throttle must not apply a value.');
+assertSameValue([], $blank_provision['pending'], 'A blank package throttle must not leave a pending setting.');
+assertSameValue([], $provision_module->serverApi->calls, 'A blank package throttle must not call the API.');
+$provision_module->serverApi->fail = false;
+$zero_provision = callPrivate($provision_module, 'applyProvisioningConfig', [
+    $provision_row, $provision_module->serverApi, 42, '0'
+]);
+assertSameValue([], $zero_provision['pending'], 'An explicit zero throttle must not be treated as blank.');
+assertSameValue([42, ['percent' => 0]], $provision_module->serverApi->calls[0] ?? null,
+    'An explicit zero package throttle must call the API to remove the limit.');
+$provision_module->serverApi->calls = [];
+$provision_module->serverApi->fail = true;
 $first_provision = callPrivate($provision_module, 'applyProvisioningConfig', [
     $provision_row,
     $provision_module->serverApi,
     42,
-    ['cpuThrottle' => '25']
+    '25'
 ]);
 assertSameValue([], $first_provision['fields'], 'A failed post-create step must not report applied fields.');
 assertSameValue(['cpuThrottle' => 25], $first_provision['pending'], 'A failed CPU throttle must be journaled for retry.');
@@ -2045,33 +2056,25 @@ assertSameValue(true, str_contains((string) $applied_retry, 'provision_config_ap
 assertSameValue(25, $provision_module->Services->fields['virtfusion_cpu_throttle'] ?? null, 'A successful retry must save the applied throttle.');
 assertSameValue(null, callPrivate($provision_module, 'provisioningConfigPending', [$provision_fields]),
     'The pending provisioning state must be cleared after success.');
-$pending_for_edit = (object) [
-    'virtfusion_server_id' => '42',
-    $provision_field_key => json_encode(['status' => 'pending', 'settings' => ['cpuThrottle' => 25]])
-];
-$provision_module->serverApi->fail = false;
-$edited_throttle = callPrivate($provision_module, 'applyConfigurableServerOptions', [
-    $provision_row,
-    $pending_for_edit,
-    ['configoptions' => ['cpuThrottle' => '50']]
-]);
-assertSameValue('', $edited_throttle['errors']['err_msg'], 'A normal CPU throttle change must succeed.');
-assertSameValue(50, $edited_throttle['service_fields']['virtfusion_cpu_throttle'] ?? null,
-    'A normal CPU throttle change must save the new value.');
-$cleared_state = json_decode((string) ($edited_throttle['service_fields'][$provision_field_key] ?? ''), true);
-assertSameValue('completed', $cleared_state['status'] ?? null,
-    'A successful CPU throttle edit must supersede the older pending target.');
-$pending_for_edit->{$provision_field_key} = $edited_throttle['service_fields'][$provision_field_key];
-assertSameValue(null, callPrivate($provision_module, 'provisioningConfigPending', [$pending_for_edit]),
-    'Retry must not restore an older throttle value after a newer edit succeeded.');
 assertSameValue(false, str_contains($module_source, 'setBackupPlan('), 'The deprecated legacy backup plan endpoint must not be called.');
 assertSameValue(false, str_contains($server_api_source, 'function setBackupPlan'), 'Remove the deprecated backup plan API wrapper.');
 $provision_notice_template = file_get_contents(__DIR__ . '/../views/default/provision_config_notice.pdt');
 assertSameValue(true, str_contains($module_source, "'retry_provision_config'")
     && str_contains($provision_notice_template, 'retry_provision_config')
-    && str_contains($client_manage_template, 'provision_config_notice.pdt')
-    && str_contains($admin_manage_template, 'provision_config_notice.pdt'),
-    'The Manage page must offer a retry for interrupted provisioning settings on both client and staff tabs.');
+    && str_contains($admin_manage_template, 'provision_config_notice.pdt')
+    && !str_contains($client_manage_template, 'provision_config_notice.pdt'),
+    'Only the staff Manage page may offer a retry for interrupted provisioning settings.');
+assertSameValue(true,
+    str_contains($module_source, "'provisionConfigPending' => \$is_admin &&")
+    && str_contains($module_source, '!error.provision_config.forbidden'),
+    'Client state and actions must not expose or retry provisioning throttle settings.');
+assertSameValue(true,
+    str_contains($module_source, "meta[cpu_throttle]") !== false
+    && str_contains($module_source, 'package_fields.cpu_throttle') !== false
+    && str_contains($add_service_source, 'self::CPU_THROTTLE_FIELD') !== false
+    && str_contains($module_source, 'function applyConfigurableServerOptions') === false
+    && str_contains($language_source, 'configoption.cpu_throttle.range') === false,
+    'CPU throttle must be an administrator package Module Option instead of a customer Configurable Option.');
 
 $sync_module = (new ReflectionClass(TestableVirtfusionModule::class))->newInstanceWithoutConstructor();
 $sync_module->Input = new class {

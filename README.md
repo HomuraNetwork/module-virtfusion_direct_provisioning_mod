@@ -68,6 +68,7 @@ Create a Blesta package with this module and select the **Server Group** and **S
 | Hypervisor Group ID | Server | Default VirtFusion hypervisor group ID. |
 | Default IPv4 | Server | IPv4 addresses included by default. |
 | Package ID | Server | VirtFusion package ID used to create the server. |
+| CPU Throttle (%) | Server | Optional CPU throttle from 0 to 99 applied when the server is created. Blank leaves throttling to VirtFusion; explicit `0` removes an existing throttle. |
 | Block Size (GB or GiB) | Traffic Block | Default capacity for the Traffic Block product. |
 
 Port speed and resource sizes are configured as Blesta **Configurable Options**, not Module Options. New services are created unbuilt; customers or staff install an operating system from the Manage page.
@@ -83,7 +84,6 @@ Module controls:
 | `networkSpeed` | Quantity or Dropdown | Create only. Combined inbound/outbound speed (`100 Mbps`, `1 Gbps`, ...). |
 | `additionalIpv4` | Quantity | Adds IPv4 addresses to the module Default IPv4 quantity. |
 | `additionalTraffic` | Quantity or Dropdown | Adds traffic units to the package's base allowance. |
-| `cpuThrottle` | Quantity or Dropdown | CPU throttle 0-99 (changeable later). |
 | `addon_traffic` | Quantity or Dropdown | Traffic Block capacity; overrides `traffic` and the package Block Size. |
 
 Create Server API options:
@@ -105,11 +105,11 @@ Create Server API options:
 
 Legacy option names from the official module are resolved in memory: `additional_num_ips` → `additionalIpv4`, `additional_bandwidth` → `additionalTraffic`, `dynamic_hypervisor_group_id` → `hypervisorId`.
 
-The legacy `backupPlanId` option is ignored and hidden on service forms. VirtFusion 8.0.0 deprecated the legacy backup-plan endpoint (`PUT /servers/{serverId}/backups/plan/{planId}`) in favour of Backup Manager; configure backups in VirtFusion Backup Manager instead. Existing Blesta packages may still have a paid `backupPlanId` Configurable Option: review and disable or remove that option so customers are not billed for a backup plan the module no longer provisions.
+Legacy Configurable Options `backupPlanId` and `cpuThrottle` are ignored and hidden on service forms. VirtFusion 8.0.0 deprecated the legacy backup-plan endpoint (`PUT /servers/{serverId}/backups/plan/{planId}`) in favour of Backup Manager; configure backups in VirtFusion Backup Manager instead. CPU throttle is an administrator-only package Module Option and is no longer a purchasable or client-managed option. Existing Blesta packages may still have paid Configurable Options with these names: review and disable or remove them so customers are not billed for features the module no longer provisions.
 
 Create-only options are `networkSpeed`, `networkSpeedInbound`, `networkSpeedOutbound`, `storageProfile`, `networkProfile`, `firewallRulesets`, `hypervisorAssetGroups` and the `additionalStorage*` placement, profile and capacity options. They are hidden during service edits.
 
-Disk capacity can only grow: a `storage` downgrade is rejected, and an accepted grow is applied by VirtFusion at the next power change without a forced reboot. `cpuThrottle` is applied right after server creation; if that request fails, the server ID is kept, the service is still provisioned and the Manage page offers **Retry configuration** instead of creating another server.
+Disk capacity can only grow: a `storage` downgrade is rejected, and an accepted grow is applied by VirtFusion at the next power change without a forced reboot. The package CPU throttle is applied right after server creation; if that request fails, the server ID is kept, the service is still provisioned, and the staff Manage page offers **Retry configuration** instead of creating another server. Clients do not see throttle values or retry controls, and temporary per-server adjustments remain in VirtFusion.
 
 ## Service management
 

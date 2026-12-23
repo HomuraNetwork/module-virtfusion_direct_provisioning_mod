@@ -23,7 +23,7 @@ class VirtfusionDirectProvisioningMod extends Module
         self::ADDITIONAL_TRAFFIC_OPTION => 'additional_bandwidth',
         'hypervisorId' => 'dynamic_hypervisor_group_id'
     ];
-    private const CPU_THROTTLE_OPTION = 'cpuThrottle';
+    private const CPU_THROTTLE_FIELD = 'cpu_throttle';
     private const PROVISION_CONFIG_FIELD = 'vf_provision_config';
     private const TRAFFIC_BLOCK_PRODUCT_TYPE = 'traffic_block';
     private const TRAFFIC_BLOCK_OPERATION_FIELD = 'vf_traffic_block_operation';
@@ -2329,6 +2329,16 @@ class VirtfusionDirectProvisioningMod extends Module
                     'message' => Language::_('VirtfusionDirectProvisioningMod.!error.meta[package_id].valid', true)
                 ]
             ],
+            'meta[cpu_throttle]' => [
+                'valid' => [
+                    'if_set' => true,
+                    'rule' => ['matches', '/^(?:[0-9]|[1-9][0-9])$/D'],
+                    'message' => Language::_(
+                        'VirtfusionDirectProvisioningMod.!error.meta.cpu_throttle.valid',
+                        true
+                    )
+                ]
+            ],
         ];
 
         return $rules;
@@ -2405,6 +2415,23 @@ class VirtfusionDirectProvisioningMod extends Module
         );
         $fields->setField($package_id);
 
+        $cpu_throttle = $fields->label(
+            Language::_('VirtfusionDirectProvisioningMod.package_fields.cpu_throttle', true),
+            'virtfusion_direct_provisioning_mod_cpu_throttle'
+        );
+        $cpu_throttle->attach(
+            $fields->fieldText(
+                'meta[cpu_throttle]',
+                ($vars->meta['cpu_throttle'] ?? null),
+                ['id' => 'virtfusion_direct_provisioning_mod_cpu_throttle']
+            )
+        );
+        $cpu_throttle->attach($fields->tooltip(
+            Language::_('VirtfusionDirectProvisioningMod.package_fields.cpu_throttle.help_text', true),
+            'virtfusion_direct_provisioning_mod_cpu_throttle'
+        ));
+        $fields->setField($cpu_throttle);
+
         $traffic_block_gb = $fields->label(
             Language::_('VirtfusionDirectProvisioningMod.package_fields.traffic_block_gb', true),
             'virtfusion_direct_provisioning_mod_traffic_block_gb'
@@ -2430,6 +2457,7 @@ class VirtfusionDirectProvisioningMod extends Module
                         "virtfusion_direct_provisioning_mod_hypervisor_group_id",
                         "virtfusion_direct_provisioning_mod_default_ipv4",
                         "virtfusion_direct_provisioning_mod_package_id",
+                        "virtfusion_direct_provisioning_mod_cpu_throttle",
                     ];
                     var blockIds = [
                         "virtfusion_direct_provisioning_mod_traffic_block_gb"
@@ -2699,7 +2727,7 @@ class VirtfusionDirectProvisioningMod extends Module
                         $row,
                         $server_api,
                         $server_id,
-                        $create_config_options
+                        $this->packageMetaValue($package, self::CPU_THROTTLE_FIELD)
                     );
                 } else {
                     $this->Input->setErrors(['api' => ['response' => 'Failed to get a response from the API. The action was unsuccessful.']]);
@@ -2792,8 +2820,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 if (isset($config_options['traffic']) && $config_options['traffic'] !== '') {
                     unset($config_options[self::ADDITIONAL_TRAFFIC_OPTION]);
                 }
-                foreach (['memory', 'cpuCores', 'traffic', self::ADDITIONAL_TRAFFIC_OPTION, 'storage',
-                    self::CPU_THROTTLE_OPTION] as $key) {
+                foreach (['memory', 'cpuCores', 'traffic', self::ADDITIONAL_TRAFFIC_OPTION, 'storage'] as $key) {
                     $target = $key === self::ADDITIONAL_TRAFFIC_OPTION ? 'traffic' : $key;
                     if (!isset($resume[$target]) && array_key_exists($key, $config_options)
                         && $this->configOptionValuesEqual(
@@ -2832,16 +2859,6 @@ class VirtfusionDirectProvisioningMod extends Module
                     if (isset($data['service_fields']->{$network_field})) {
                         $vars[$network_field] = $data['service_fields']->{$network_field};
                     }
-                }
-
-                $data = $this->applyConfigurableServerOptions($module_row, $service_fields, $vars);
-                if (!empty($data['errors']['err_msg'])) {
-                    $this->Input->setErrors(['api' => ['response' => $data['errors']['err_msg']]]);
-                    return;
-                }
-
-                foreach ($data['service_fields'] as $field => $value) {
-                    $vars[$field] = $value;
                 }
 
                 if (empty($this->ipv4Addresses($service_fields))
@@ -3007,8 +3024,7 @@ class VirtfusionDirectProvisioningMod extends Module
                 'additionalStorage1Profile',
                 'additionalStorage2Profile',
                 'additionalStorage1Capacity',
-                'additionalStorage2Capacity',
-                'cpuThrottle'
+                'additionalStorage2Capacity'
             ] as $option_name) {
                 if (($option_name === self::ADDITIONAL_IPV4_OPTION
                         && isset($config_options['ipv4']) && $config_options['ipv4'] !== '')
@@ -3144,19 +3160,6 @@ class VirtfusionDirectProvisioningMod extends Module
                     ]);
                     return false;
                 }
-            }
-
-            if (isset($config_options['cpuThrottle']) && $config_options['cpuThrottle'] !== ''
-                && ((int) $config_options['cpuThrottle'] < 0 || (int) $config_options['cpuThrottle'] > 99)) {
-                $this->Input->setErrors([
-                    'configoptions' => [
-                        'cpuThrottle' => Language::_(
-                            'VirtfusionDirectProvisioningMod.!error.configoption.cpu_throttle.range',
-                            true
-                        )
-                    ]
-                ]);
-                return false;
             }
 
             return true;
@@ -4369,7 +4372,7 @@ class VirtfusionDirectProvisioningMod extends Module
 
         return [
             'available' => true,
-            'provisionConfigPending' => !empty($this->provisioningConfigPending($service_fields)),
+            'provisionConfigPending' => $is_admin && !empty($this->provisioningConfigPending($service_fields)),
             'built' => !empty($server_info->built),
             'builtAt' => $server_info->built_at ?? null,
             'buildFailed' => !empty($server_info->build_failed),
@@ -5045,6 +5048,11 @@ class VirtfusionDirectProvisioningMod extends Module
                     'VirtfusionDirectProvisioningMod.ipAddresses.ipv6_forbidden',
                     true
                 )]]);
+            } elseif ($action === 'retry_provision_config') {
+                $this->Input->setErrors(['api' => ['response' => Language::_(
+                    'VirtfusionDirectProvisioningMod.!error.provision_config.forbidden',
+                    true
+                )]]);
             } elseif (property_exists($service_fields, 'virtfusion_server_id')) {
                 if (is_numeric($service_fields->virtfusion_server_id)) {
                     $server_api = $this->getServerApiFromRow($row);
@@ -5083,7 +5091,7 @@ class VirtfusionDirectProvisioningMod extends Module
         }
 
         if ($row && !empty($service_fields->virtfusion_server_id)
-            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip', 'retry_provision_config'], true)) {
+            && in_array($action, ['boot', 'restart', 'shutdown', 'poweroff', 'resetpass', 'build', 'rebuild', 'remove_ip'], true)) {
             $refreshed_server_info = $this->getRemoteServerInfo($row, $service_fields->virtfusion_server_id);
             if ($refreshed_server_info) {
                 $server_info = $refreshed_server_info;
@@ -5118,7 +5126,6 @@ class VirtfusionDirectProvisioningMod extends Module
         $this->view->set('message', $message);
         $this->view->set('action_result', $action_result);
         $this->view->set('service_fields', $service_fields);
-        $this->view->set('provision_config_pending', $this->provisioningConfigPending($service_fields));
         $this->view->set('package', $package);
         $this->view->set('is_admin', false);
         $this->view->set('service_id', $service->id);
@@ -5737,12 +5744,13 @@ class VirtfusionDirectProvisioningMod extends Module
         return $pending ?: null;
     }
 
-    private function applyProvisioningConfig($module_row, $server_api, $server_id, array $config_options)
+    private function applyProvisioningConfig($module_row, $server_api, $server_id, $throttle)
     {
         $fields = [];
         $pending = [];
-        $percent = trim((string) ($config_options[self::CPU_THROTTLE_OPTION] ?? ''));
-        if ($percent !== '' && is_numeric($percent)) {
+        // Blank leaves throttling to VirtFusion; an explicit 0 removes an existing limit.
+        $percent = trim((string) ($throttle ?? ''));
+        if ($percent !== '' && preg_match('/^(?:[0-9]|[1-9][0-9])$/D', $percent)) {
             try {
                 $request = $server_api->modifyCpuThrottle($server_id, ['percent' => (int) $percent]);
                 $success = $this->apiRequestSucceeded($request, [200, 201, 204]);
@@ -5865,52 +5873,6 @@ class VirtfusionDirectProvisioningMod extends Module
         } finally {
             $this->releaseOperationLock($lock);
         }
-    }
-
-    private function applyConfigurableServerOptions($module_row, $service_fields, array $vars)
-    {
-        $updated_fields = [];
-        $err_msg = '';
-
-        if (empty($vars['configoptions']) || !isset($service_fields->virtfusion_server_id)) {
-            return [
-                'service_fields' => $updated_fields,
-                'errors' => ['err_msg' => $err_msg]
-            ];
-        }
-
-        $server_api = $this->getServerApiFromRow($module_row);
-        $server_id = $service_fields->virtfusion_server_id;
-
-        if (!$err_msg && isset($vars['configoptions'][self::CPU_THROTTLE_OPTION])) {
-            $percent = trim((string) $vars['configoptions'][self::CPU_THROTTLE_OPTION]);
-
-            if ($percent !== '' && is_numeric($percent)) {
-                $request = $server_api->modifyCpuThrottle($server_id, ['percent' => (int) $percent]);
-                $this->log($module_row->meta->hostname . '| cpu throttle', $this->httpSummary($request), 'output', in_array($request['info']['http_code'], [200, 201, 204]));
-
-                if (!in_array($request['info']['http_code'], [200, 201, 204])) {
-                    $err_msg = 'There was an error while updating CPU throttle.';
-                } else {
-                    $updated_fields['virtfusion_cpu_throttle'] = (int) $percent;
-                    // A successful change supersedes any older pending throttle target.
-                    $pending = $this->provisioningConfigPending($service_fields);
-                    if ($pending && array_key_exists('cpuThrottle', $pending)) {
-                        unset($pending['cpuThrottle']);
-                        $updated_fields[self::PROVISION_CONFIG_FIELD] = json_encode(
-                            empty($pending)
-                                ? ['status' => 'completed', 'updated_at' => date('c')]
-                                : ['status' => 'pending', 'settings' => $pending, 'updated_at' => date('c')]
-                        );
-                    }
-                }
-            }
-        }
-
-        return [
-            'service_fields' => $updated_fields,
-            'errors' => ['err_msg' => $err_msg]
-        ];
     }
 
     /**
@@ -6036,7 +5998,8 @@ class VirtfusionDirectProvisioningMod extends Module
             'swap',
             'vnc',
             'ipv6',
-            'backupPlanId'
+            'backupPlanId',
+            'cpuThrottle'
         ];
         $create_only_names = [
             'hypervisorId',

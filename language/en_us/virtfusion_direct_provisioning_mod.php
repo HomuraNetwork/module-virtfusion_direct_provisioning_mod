@@ -80,13 +80,13 @@ $lang['VirtfusionDirectProvisioningMod.!error.module_row.missing'] = 'An interna
 $lang['VirtfusionDirectProvisioningMod.!error.meta[hypervisor_group_id].valid'] = 'Invalid Hypervisor Group ID.';
 $lang['VirtfusionDirectProvisioningMod.!error.meta[default_ipv4].valid'] = 'Invalid number of IPv4 addresses.';
 $lang['VirtfusionDirectProvisioningMod.!error.meta[package_id].valid'] = 'Invalid package id.';
+$lang['VirtfusionDirectProvisioningMod.!error.meta.cpu_throttle.valid'] = 'CPU throttle must be a whole number from 0 to 99, or left blank.';
 $lang['VirtfusionDirectProvisioningMod.!error.server_id.valid'] = 'Invalid server ID.';
 $lang['VirtfusionDirectProvisioningMod.!error.label.valid'] = 'Invalid service label.';
 $lang['VirtfusionDirectProvisioningMod.!error.configoption.numeric'] = 'The %1$s configurable option must be numeric.';
 $lang['VirtfusionDirectProvisioningMod.!error.configoption.ipv4.minimum'] = 'The ipv4 quantity must be at least 1.';
 $lang['VirtfusionDirectProvisioningMod.!error.configoption.ipv4.package_minimum'] = 'The ipv4 quantity cannot be lower than the package Default IPv4 value.';
 $lang['VirtfusionDirectProvisioningMod.!error.configoption.ipv4.additional_minimum'] = 'additionalIpv4 must be zero or greater.';
-$lang['VirtfusionDirectProvisioningMod.!error.configoption.cpu_throttle.range'] = 'cpuThrottle must be between 0 and 99.';
 $lang['VirtfusionDirectProvisioningMod.!error.configoption.create_only'] = '%1$s can only be selected when the service is created.';
 $lang['VirtfusionDirectProvisioningMod.!error.configoption.network_speed.format'] = 'Network speed must be a non-negative raw API value or use Mbps/Gbps, for example 100 Mbps or 1 Gbps.';
 $lang['VirtfusionDirectProvisioningMod.!error.configoption.hypervisor.minimum'] = 'hypervisorId must be at least 1.';
@@ -187,6 +187,7 @@ $lang['VirtfusionDirectProvisioningMod.service_fields.server_id'] = 'Server ID';
 
 // Manage
 $lang['VirtfusionDirectProvisioningMod.tabManage'] = 'Manage';
+$lang['VirtfusionDirectProvisioningMod.!error.provision_config.forbidden'] = 'Only staff can retry provisioning configuration.';
 $lang['VirtfusionDirectProvisioningMod.!error.provision_config.none'] = 'There is no pending provisioning configuration to retry.';
 $lang['VirtfusionDirectProvisioningMod.!error.provision_config.busy'] = 'Another operation is running for this server. Try again after it finishes.';
 $lang['VirtfusionDirectProvisioningMod.!error.provision_config.failed'] = 'The pending provisioning configuration could not be applied. Retry or check VirtFusion.';
@@ -368,6 +369,8 @@ $lang['VirtfusionDirectProvisioningMod.package_fields.service_type.traffic_block
 $lang['VirtfusionDirectProvisioningMod.package_fields.hypervisor_group_id'] = 'Hypervisor Group ID';
 $lang['VirtfusionDirectProvisioningMod.package_fields.default_ipv4'] = 'Default IPv4';
 $lang['VirtfusionDirectProvisioningMod.package_fields.package_id'] = 'Package ID';
+$lang['VirtfusionDirectProvisioningMod.package_fields.cpu_throttle'] = 'CPU Throttle (%)';
+$lang['VirtfusionDirectProvisioningMod.package_fields.cpu_throttle.help_text'] = 'Optional CPU throttle from 0 to 99 applied when the server is created. Leave blank to leave throttling to VirtFusion; 0 removes any existing throttle.';
 $lang['VirtfusionDirectProvisioningMod.package_fields.traffic_block_gb'] = 'Block Size (GB or GiB)';
 $lang['VirtfusionDirectProvisioningMod.package_fields.traffic_block_gb.help_text'] = 'The default Traffic Block capacity provisioned by this package.';
 
