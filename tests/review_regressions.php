@@ -1323,6 +1323,10 @@ assertSameValue(
 );
 $module_source = file_get_contents(dirname(__DIR__) . '/virtfusion_direct_provisioning_mod.php');
 $network_source = file_get_contents(dirname(__DIR__) . '/lib/virtfusion_network.php');
+$server_tools_source = file_get_contents(dirname(__DIR__) . '/lib/virtfusion_server_tools.php');
+$firewall_client_source = file_get_contents(__DIR__ . '/../views/default/firewall.pdt');
+$firewall_admin_source = file_get_contents(__DIR__ . '/../views/default/admin_firewall.pdt');
+$firewall_common_source = file_get_contents(__DIR__ . '/../views/default/firewall_common.php');
 $language_source = file_get_contents(
     dirname(__DIR__) . '/language/en_us/virtfusion_direct_provisioning_mod.php'
 );
@@ -1866,6 +1870,29 @@ assertSameValue(
         && strpos($module_source, 'getBackups($server_id)') === false
         && strpos($server_api_source, 'function getBackups') === false,
     'The Manage overview must not display or request backup information.'
+);
+assertSameValue(
+    true,
+    strpos($firewall_client_source, '$admin = false;') !== false
+        && strpos($firewall_client_source, "require __DIR__ . '/firewall_common.php';") !== false
+        && strpos($firewall_client_source, 'grant') === false
+        && strpos($firewall_client_source, 'revoke') === false
+        && strpos($firewall_client_source, 'ruleset_id') === false
+        && strpos($firewall_client_source, 'advanced') === false
+        && strpos($firewall_client_source, 'attach') === false
+        && strpos($firewall_admin_source, '$admin = true;') !== false
+        && strpos($firewall_admin_source, "require __DIR__ . '/firewall_common.php';") !== false
+        && strpos($firewall_admin_source, "'revoke'") !== false
+        && strpos($firewall_admin_source, 'ruleset_id') !== false
+        && strpos($firewall_admin_source, 'advanced') !== false
+        && strpos($firewall_admin_source, 'admin_locked_help') !== false
+        && strpos($firewall_common_source, "html[data-bs-theme=\"dark\"] .vf-fw") !== false
+        && strpos($firewall_common_source, "--card-bg") !== false
+        && strpos($server_tools_source, "'admin_firewall'") !== false
+        && strpos($server_tools_source, 'moduleThemeDir') !== false
+        && strpos($server_tools_source, "'client'") !== false
+        && strpos($server_tools_source, "'admin'") !== false,
+    'Client and staff firewall views must not overlap: owners render unlocked rules, staff render grants, rulesets and native options, with Meridian view detection falling back to default views.'
 );
 
 $service = (object) ['fields' => [

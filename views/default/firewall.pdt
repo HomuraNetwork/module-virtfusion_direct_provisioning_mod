@@ -1,280 +1,145 @@
 <?php
+// Client firewall view: rendered in the client portal under the classic
+// (Bootstrap 4) theme or Meridian (Bootstrap 5). Staff-only features live in
+// views/default/admin_firewall.pdt; this file intentionally contains none of
+// them so the two views do not overlap.
 $esc = fn($value) => $this->Html->safe((string) $value);
-$t = fn($key) => $esc(Language::_('VirtfusionDirectProvisioningMod.firewall.' . $key, true));
-$admin = !empty($admin);
-$owner = $owner ?? null;
+$admin = false;
+$nic = $nic ?? null;
+$nics = $nics ?? [];
+$rules = $rules ?? [];
 $notice = $notice ?? null;
 $level = $level ?? 'warning';
-$nic = $nic ?? null;
+$native = $native ?? false;
+$counters = $counters ?? null;
+$switchable = $switchable ?? false;
+$draft = $draft ?? [];
+$refresh_failed = $refresh_failed ?? false;
+require __DIR__ . '/firewall_common.php';
 ?>
-<style>
-.vf-firewall-card .card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.vf-firewall-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.vf-firewall-form-inline { display: inline-block; margin: 0; }
-.vf-firewall-table th { white-space: nowrap; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.02em; color: #6c757d; }
-.vf-firewall-table td { vertical-align: middle; }
-.vf-firewall-rule-note { max-width: 18rem; }
-.vf-rule-item:last-child { border-bottom: 0 !important; }
-.vf-rule-item code { white-space: normal; }
-.vf-firewall details > summary { cursor: pointer; }
-.vf-firewall details[open] > summary { border-bottom: 1px solid #dee2e6; }
-</style>
 
-<div class="vf-firewall">
+<div class="vf-fw">
     <?php if ($notice !== null) { ?>
-        <div class="alert alert-<?php echo $esc($level); ?>" role="alert">
-            <?php echo $t($notice); ?>
-            <?php if (!empty($http)) { echo ' (HTTP ' . (int) $http . ')'; } ?>
+        <div class="vf-note vf-note--<?php echo $esc($level); ?>" role="alert">
+            <?php echo $fw_icon($level === 'success' ? 'check' : ($level === 'danger' ? 'ban' : 'info')); ?>
+            <span><?php echo $fw_t($notice); ?></span>
+            <?php if (!empty($http)) { ?><code class="vf-http"><?php echo 'HTTP ' . (int) $http; ?></code><?php } ?>
         </div>
     <?php } ?>
-    <?php if (!empty($refresh_failed)) { ?>
-        <div class="alert alert-warning" role="alert"><?php echo $t('unavailable'); ?></div>
-    <?php } ?>
-
-    <?php if ($admin || isset($nic, $rules)) {
-        $start = function ($op, $ruleId = null) use ($nic) {
-            $this->Form->create(null, ['class' => 'vf-firewall-form-inline']);
-            $this->Form->fieldHidden('vf_op', $op);
-            if ($nic && !in_array($op, ['grant', 'revoke'], true)) {
-                $this->Form->fieldHidden('vf_nic', $nic->tag);
-                $this->Form->fieldHidden('vf_interface_id', (string) $nic->id);
-            }
-            if ($ruleId !== null) {
-                $this->Form->fieldHidden('rule_id', (string) $ruleId);
-            }
-        };
-        $button = function ($op, $ruleId = null, $confirm = false, $style = 'primary') use ($start, $t, $esc) {
-            $start($op, $ruleId); ?>
-            <button type="submit" class="btn btn-sm btn-outline-<?php echo $esc($style); ?>"
-                <?php if ($confirm) { ?>data-message="<?php echo $t('confirm_' . $op); ?>" onclick="return confirm(this.dataset.message)"<?php } ?>>
-                <?php echo $t($op); ?>
-            </button>
-            <?php $this->Form->end();
-        };
-        $state = fn($value) => is_bool($value) ? $t($value ? 'enabled' : 'disabled') : '—';
-        $ownerState = fn($value) => is_bool($value) ? $t($value ? 'allowed' : 'not_allowed') : '—';
-    ?>
-
-    <?php if ($admin) { ?>
-        <div class="card vf-firewall-card mb-3">
-            <div class="card-header">
-                <div>
-                    <strong><?php echo $t('owner'); ?></strong>
-                    <div class="small text-muted"><?php echo $t('owner_help'); ?></div>
-                </div>
-                <span class="badge <?php echo $owner === true ? 'bg-success' : ($owner === false ? 'bg-secondary' : 'bg-warning text-dark'); ?>">
-                    <?php echo $ownerState($owner); ?>
-                </span>
-            </div>
-            <div class="card-body">
-                <div class="vf-firewall-actions">
-                    <?php if (is_bool($owner)) { ?>
-                        <?php $button($owner ? 'revoke' : 'grant', null, true, $owner ? 'danger' : 'primary'); ?>
-                    <?php } ?>
-                </div>
-            </div>
+    <?php if ($refresh_failed) { ?>
+        <div class="vf-note vf-note--warning" role="alert">
+            <?php echo $fw_icon('warn'); ?>
+            <span><?php echo $fw_t('unavailable'); ?></span>
         </div>
     <?php } ?>
 
     <?php if (isset($nic, $rules)) { ?>
-        <div class="card vf-firewall-card mb-3">
-            <div class="card-header">
-                <div class="d-flex flex-wrap align-items-center gap-2">
-                    <strong><?php echo $t('interface'); ?></strong>
-                    <span class="badge <?php echo $nic->enabled === true ? 'bg-success' : ($nic->enabled === false ? 'bg-secondary' : 'bg-warning text-dark'); ?>">
-                        <?php echo $state($nic->enabled); ?>
-                    </span>
+        <?php // Interface status and state actions ?>
+        <section class="vf-panel">
+            <div class="vf-panel-h">
+                <div>
+                    <span class="vf-panel-title"><?php echo $fw_icon('network'); ?><?php echo $fw_t('interface'); ?></span>
+                    <span class="vf-chip vf-chip--soft"><?php echo $fw_t($nic->role); ?></span>
+                    <code class="vf-if-tag"><?php echo $fw_esc($nic->name ?: $nic->tag); ?></code>
+                </div>
+                <div class="vf-head-side">
+                    <?php $fw_state_chip($nic->enabled); ?>
                     <?php if ($nic->pending === true) { ?>
-                        <span class="badge bg-warning text-dark"><?php echo $t('pending'); ?></span>
+                        <span class="vf-chip vf-chip--warn"><?php echo $fw_icon('clock'); ?><?php echo $fw_t('pending'); ?></span>
                     <?php } ?>
                 </div>
-                <div class="small text-muted">
-                    <?php echo $t($nic->role); ?><?php echo $nic->name ? ' · ' . $esc($nic->name) : ''; ?>
-                </div>
             </div>
-            <div class="card-body">
-                <?php $this->Form->create(null, ['class' => 'd-flex flex-wrap gap-2 align-items-end mb-3']); ?>
-                    <div>
-                        <label class="form-label small text-muted mb-1" for="vf-nic"><?php echo $t('interface'); ?></label>
-                        <select id="vf-nic" name="vf_nic" class="form-control form-select">
-                            <?php foreach ($nics as $item) { ?>
-                                <option value="<?php echo $esc($item->tag); ?>" <?php echo $nic->tag === $item->tag ? 'selected' : ''; ?>>
-                                    <?php echo $t($item->role) . ' · ' . $esc($item->name ?: $item->tag); ?>
-                                </option>
-                            <?php } ?>
-                        </select>
-                    </div>
-                    <button class="btn btn-sm btn-outline-secondary" type="submit"><?php echo $t('view'); ?></button>
-                <?php $this->Form->end(); ?>
-
-                <div class="vf-firewall-actions mb-2">
+            <div class="vf-panel-b">
+                <div class="vf-toolbar">
+                    <?php if (count($nics) > 1) { ?>
+                        <?php $this->Form->create(null, ['class' => 'vf-form-inline']); ?>
+                            <div>
+                                <label class="vf-switch-label" for="vf-nic"><?php echo $fw_t('interface'); ?></label>
+                                <select id="vf-nic" name="vf_nic" class="form-control">
+                                    <?php foreach ($nics as $item) { ?>
+                                        <option value="<?php echo $fw_esc($item->tag); ?>" <?php echo $nic->tag === $item->tag ? 'selected' : ''; ?>>
+                                            <?php echo $fw_t($item->role) . ' · ' . $fw_esc($item->name ?: $item->tag); ?>
+                                        </option>
+                                    <?php } ?>
+                                </select>
+                            </div>
+                            <button class="btn vf-btn btn-outline-secondary" type="submit">
+                                <?php echo $fw_icon('sync'); ?>
+                                <span><?php echo $fw_t('view'); ?></span>
+                            </button>
+                        <?php $this->Form->end(); ?>
+                    <?php } ?>
                     <?php if ($switchable) {
-                        $button($nic->enabled ? 'disable' : 'enable', null, true, $nic->enabled ? 'danger' : 'primary');
+                        $fw_button($nic->enabled ? 'disable' : 'enable', null, true, $nic->enabled ? 'danger' : 'primary');
                     } ?>
-                    <?php if ($nic->pending === true || $admin) {
-                        $button('apply', null, true, 'primary');
+                    <?php if ($nic->pending === true) {
+                        $fw_button('apply', null, true, 'primary');
                     } ?>
                 </div>
                 <?php if (!$switchable) { ?>
-                    <div class="small text-muted mb-2"><?php echo $t('switch_unavailable'); ?></div>
+                    <div class="vf-panel-hint"><?php echo $fw_t('switch_unavailable'); ?></div>
                 <?php } ?>
-                <p class="small text-muted mb-0"><?php echo $t('help'); ?></p>
+                <div class="vf-panel-hint" style="margin-top:.55rem;">
+                    <?php echo $fw_t('help'); ?>
+                </div>
             </div>
-        </div>
+        </section>
 
-        <?php
-        $standardRules = [];
-        $managedRules = [];
-        foreach ($rules as $rule) {
-            if (($rule->locked ?? null) !== false || isset($rule->rulesetId)) {
-                $managedRules[] = $rule;
-            } else {
-                $standardRules[] = $rule;
-            }
-        }
-        $renderRules = function (array $ruleList, $emptyKey) use ($t, $esc, $button, $state, $native, $admin, $counters) {
-            ob_start();
-            ?>
-            <div class="vf-rule-list">
-                <?php if (!$ruleList) { ?>
-                    <div class="text-muted text-center py-4"><?php echo $t($emptyKey); ?></div>
-                <?php } ?>
-                <?php foreach ($ruleList as $rule) {
-                    $managed = ($rule->locked ?? null) !== false || isset($rule->rulesetId);
-                    $rid = (int) $rule->id;
-                    $ruleEnabled = $rule->enabled ?? null;
-                    $action = strtolower((string) ($rule->action ?? ''));
-                    $sourceAddress = $rule->sourceAddress ?? '*';
-                    $destinationAddress = $rule->destinationAddress ?? '*';
-                    $sourcePort = $rule->sourcePort ?? null;
-                    $destinationPort = $rule->destinationPort ?? null;
-                ?>
-                    <div class="vf-rule-item p-3 border-bottom">
-                        <div class="d-flex flex-wrap justify-content-between gap-3">
-                            <div class="flex-grow-1 min-w-0">
-                                <div class="d-flex flex-wrap align-items-center gap-2">
-                                    <span class="badge <?php echo $action === 'allow' ? 'bg-success' : ($action === 'deny' ? 'bg-danger' : 'bg-warning text-dark'); ?>">
-                                        <?php echo $esc(strtoupper($action)); ?>
-                                    </span>
-                                    <strong><?php echo $esc(strtoupper((string) ($rule->protocol ?? ''))); ?></strong>
-                                    <span class="badge bg-light text-dark border">IPv<?php echo $esc($rule->ipType ?? ''); ?></span>
-                                    <span class="badge bg-light text-dark border"><?php echo $esc(strtoupper((string) ($rule->direction ?? ''))); ?></span>
-                                    <span class="small text-muted"><?php echo $managed ? $t('managed') : $t('user_rule'); ?></span>
-                                    <?php if (!$managed && isset($rule->priority)) { ?>
-                                        <span class="small text-muted">· <?php echo $t('priority') . ' ' . (int) $rule->priority; ?></span>
-                                    <?php } ?>
-                                </div>
-                                <div class="small text-muted mt-2">
-                                    <span><?php echo $t('source'); ?>:</span>
-                                    <code><?php echo $esc($sourceAddress); ?></code><?php if ($sourcePort !== null && $sourcePort !== '') { ?><span> : <?php echo $esc($sourcePort); ?></span><?php } ?>
-                                    <span class="mx-2">→</span>
-                                    <span><?php echo $t('destination'); ?>:</span>
-                                    <code><?php echo $esc($destinationAddress); ?></code><?php if ($destinationPort !== null && $destinationPort !== '') { ?><span> : <?php echo $esc($destinationPort); ?></span><?php } ?>
-                                </div>
-                                <?php if (isset($rule->icmp->type)) { ?>
-                                    <div class="small text-muted mt-1">
-                                        ICMP <?php echo (int) $rule->icmp->type . '/' . $esc($rule->icmp->code ?? '*'); ?>
-                                    </div>
-                                <?php } ?>
-                                <?php if (isset($rule->rateLimit->rate)) { ?>
-                                    <div class="small text-muted mt-1">
-                                        <?php echo $t('rate') . ': ' . (int) $rule->rateLimit->rate . '/' . $esc($rule->rateLimit->per ?? ''); ?>
-                                        <?php if (!empty($rule->rateLimit->perSource)) { echo ' · ' . $t('per_source'); } ?>
-                                        <?php if (isset($rule->rateLimit->burst)) { echo ' · ' . $t('burst') . ' ' . (int) $rule->rateLimit->burst; } ?>
-                                    </div>
-                                <?php } ?>
-                            </div>
-                            <div class="text-end">
-                                <div class="d-flex flex-wrap justify-content-end align-items-center gap-2">
-                                    <span class="badge <?php echo $ruleEnabled === true ? 'bg-success' : ($ruleEnabled === false ? 'bg-secondary' : 'bg-warning text-dark'); ?>">
-                                        <?php echo $state($ruleEnabled); ?>
-                                    </span>
-                                    <div class="vf-firewall-actions">
-                                        <?php if ($admin || !$managed) {
-                                            if (is_bool($ruleEnabled)) {
-                                                $button($ruleEnabled ? 'rule_off' : 'rule_on', $rid, false, 'primary');
-                                            }
-                                            $button('delete', $rid, true, 'danger');
-                                        } ?>
-                                    </div>
-                                </div>
-                                <?php if ($counters !== null) {
-                                    $hit = $counters[$rid]->matched ?? null;
-                                ?>
-                                    <div class="small text-muted mt-2">
-                                        <?php echo $t('matched'); ?>:
-                                        <?php echo $hit ? (int) $hit->packets . ' / ' . (int) $hit->bytes : '—'; ?>
-                                    </div>
-                                <?php } ?>
-                                <?php if (!$native && ($rule->engine ?? '') === 'native') { ?>
-                                    <div class="small text-warning mt-1"><?php echo $t('native_only'); ?></div>
-                                <?php } ?>
-                            </div>
-                        </div>
-                    </div>
-                <?php } ?>
-            </div>
-            <?php
-            return ob_get_clean();
-        };
-        ?>
-
-        <div class="card vf-firewall-card mb-3">
-            <div class="card-header">
+        <?php // Own unlocked rules ?>
+        <section class="vf-panel">
+            <div class="vf-panel-h">
                 <div>
-                    <strong><?php echo $t('user_rules'); ?></strong>
-                    <div class="small text-muted"><?php echo $t('rules_help'); ?></div>
+                    <span class="vf-panel-title"><?php echo $fw_icon('list'); ?><?php echo $fw_t('user_rules'); ?></span>
+                    <div class="vf-panel-hint"><?php echo $fw_t('rules_help'); ?></div>
                 </div>
-                <div class="d-flex align-items-center gap-2">
+                <div class="vf-head-side">
                     <?php if ($native) {
-                        $button('counters', null, false, 'secondary');
+                        $fw_button('counters', null, false, 'secondary');
                     } ?>
-                    <span class="badge bg-light text-dark border"><?php echo count($standardRules); ?></span>
+                    <span class="vf-chip vf-chip--count"><?php echo count($fw_user_rules) . ' × ' . $fw_t('rules'); ?></span>
                 </div>
             </div>
-            <div class="card-body p-0">
-                <?php echo $renderRules($standardRules, 'empty_custom'); ?>
+            <div class="vf-panel-b vf-panel-b--flush">
+                <?php echo $fw_render_rules($fw_user_rules, 'empty_custom'); ?>
             </div>
-        </div>
+        </section>
 
-        <?php if (!empty($managedRules)) { ?>
-            <details class="card vf-firewall-card mb-3">
-                <summary class="card-header">
-                    <strong><?php echo $t('managed_rules'); ?></strong>
-                    <span class="badge bg-light text-dark border"><?php echo count($managedRules); ?></span>
+        <?php // Locked provider rules, collapsed ?>
+        <?php if (!empty($fw_managed_rules)) { ?>
+            <details class="vf-panel">
+                <summary class="vf-panel-h">
+                    <span class="vf-panel-title">
+                        <?php echo $fw_icon('lock'); ?><?php echo $fw_t('managed_rules'); ?>
+                    </span>
+                    <span class="vf-head-side">
+                        <span class="vf-chip vf-chip--count"><?php echo count($fw_managed_rules) . ' × ' . $fw_t('rules'); ?></span>
+                    </span>
                 </summary>
-                <div class="card-body p-0">
-                    <?php echo $renderRules($managedRules, 'empty'); ?>
+                <div class="vf-panel-b vf-panel-b--flush">
+                    <?php echo $fw_render_rules($fw_managed_rules, 'empty'); ?>
                 </div>
             </details>
         <?php } ?>
 
-        <div class="card vf-firewall-card mb-3">
-            <div class="card-header">
-                <strong><?php echo $t('add'); ?></strong>
+        <?php // Add a rule for this interface ?>
+        <section class="vf-panel vf-builder">
+            <div class="vf-panel-h">
+                <span class="vf-panel-title"><?php echo $fw_icon('plus'); ?><?php echo $fw_t('add'); ?></span>
             </div>
-            <div class="card-body">
-                <?php
-                $priority_min = $admin ? 500 : 900;
-                $priority_value = $draft['priority'] ?? $priority_min;
-                ?>
-                <?php $start('add'); ?>
+            <div class="vf-panel-b">
+                <?php $fw_start('add'); ?>
                 <div class="row g-3">
                     <?php
                     $options = [
                         'direction' => ['in', 'out', 'both'],
-                        'rule_action' => $admin
-                            ? ($native ? ['allow', 'deny', 'reject'] : ['allow', 'deny'])
-                            : ['allow', 'deny'],
-                        'protocol' => $admin
-                            ? array_merge(['tcp', 'udp', 'sctp', 'icmp', 'all'], $native ? ['gre', 'esp', 'ah', 'ipip', 'l2tp'] : [])
-                            : ['tcp', 'udp', 'icmp'],
+                        'rule_action' => ['allow', 'deny'],
+                        'protocol' => ['tcp', 'udp', 'icmp'],
                         'ipType' => ['4', '6']
                     ];
                     foreach ($options as $name => $choices) { ?>
                         <div class="col-sm-6 col-lg-3">
-                            <label class="form-label small text-muted"><?php echo $t($name); ?></label>
-                            <select class="form-control form-select" name="<?php echo $name; ?>">
+                            <label class="form-label" for="vf-r-<?php echo $fw_esc($name); ?>"><?php echo $fw_t($name); ?></label>
+                            <select class="form-control" name="<?php echo $name; ?>" id="vf-r-<?php echo $fw_esc($name); ?>">
                                 <?php foreach ($choices as $choice) { ?>
                                     <option value="<?php echo $choice; ?>" <?php echo ($draft[$name] ?? '') === $choice ? 'selected' : ''; ?>>
                                         <?php echo $name === 'ipType' ? 'IPv' . $choice : strtoupper($choice); ?>
@@ -285,81 +150,32 @@ $nic = $nic ?? null;
                     <?php } ?>
                     <?php foreach (['source', 'destination'] as $side) { ?>
                         <div class="col-sm-6 col-lg-4">
-                            <label class="form-label small text-muted"><?php echo $t($side); ?></label>
-                            <input class="form-control" name="<?php echo $side; ?>Address" value="<?php echo $esc($draft[$side . 'Address'] ?? ''); ?>" placeholder="IP / CIDR">
+                            <label class="form-label" for="vf-r-<?php echo $fw_esc($side); ?>-addr"><?php echo $fw_t($side); ?></label>
+                            <input class="form-control vf-builder-mono" id="vf-r-<?php echo $fw_esc($side); ?>-addr" name="<?php echo $side; ?>Address"
+                                value="<?php echo $fw_esc($draft[$side . 'Address'] ?? ''); ?>" placeholder="0.0.0.0/0 · ::/0">
                         </div>
                         <div class="col-sm-6 col-lg-2">
-                            <label class="form-label small text-muted"><?php echo $t('port'); ?></label>
-                            <input class="form-control" name="<?php echo $side; ?>Port" value="<?php echo $esc($draft[$side . 'Port'] ?? ''); ?>" placeholder="443">
+                            <label class="form-label" for="vf-r-<?php echo $fw_esc($side); ?>-port"><?php echo $fw_t('port'); ?></label>
+                            <input class="form-control vf-builder-mono" id="vf-r-<?php echo $fw_esc($side); ?>-port" name="<?php echo $side; ?>Port"
+                                value="<?php echo $fw_esc($draft[$side . 'Port'] ?? ''); ?>" placeholder="443">
                         </div>
                     <?php } ?>
-                    <div class="col-sm-6 col-lg-3">
-                        <label class="form-label small text-muted"><?php echo $t('priority'); ?></label>
-                        <input class="form-control" name="priority" type="number" min="<?php echo $priority_min; ?>" max="1000" required value="<?php echo $esc($priority_value); ?>">
-                        <div class="form-text"><?php echo $t($admin ? 'priority_help_admin' : 'priority_help_user'); ?></div>
+                    <div class="col-sm-6">
+                        <label class="form-label" for="vf-r-priority"><?php echo $fw_t('priority'); ?></label>
+                        <input class="form-control vf-builder-mono" id="vf-r-priority" name="priority" type="number"
+                            min="900" max="1000" required value="<?php echo $fw_esc($draft['priority'] ?? '900'); ?>">
+                        <div class="vf-panel-hint"><?php echo $fw_t('priority_help_user'); ?></div>
                     </div>
-                    <?php if ($admin) { ?>
-                        <div class="col-12">
-                            <div class="small text-muted"><?php echo $t('admin_locked_help'); ?></div>
-                        </div>
-                    <?php } ?>
                 </div>
-                <?php if ($admin && $native) { ?>
-                    <details class="mt-3">
-                        <summary class="small text-muted"><?php echo $t('advanced'); ?></summary>
-                        <div class="row g-3 mt-1">
-                            <?php foreach (['icmp_type', 'icmp_code', 'rate', 'burst'] as $field) {
-                                $icmp = str_starts_with($field, 'icmp'); ?>
-                                <div class="col-6 col-sm-3 col-lg-2">
-                                    <label class="form-label small text-muted"><?php echo $t($field); ?></label>
-                                    <input class="form-control" type="number" min="<?php echo $icmp ? 0 : 1; ?>"
-                                        max="<?php echo $icmp ? 255 : 100000; ?>" name="<?php echo $field; ?>" value="<?php echo $esc($draft[$field] ?? ''); ?>">
-                                </div>
-                            <?php } ?>
-                            <div class="col-6 col-sm-3 col-lg-2">
-                                <label class="form-label small text-muted"><?php echo $t('per'); ?></label>
-                                <select name="per" class="form-control form-select">
-                                    <option value="second"><?php echo $t('second'); ?></option>
-                                    <option value="minute" <?php echo ($draft['per'] ?? '') === 'minute' ? 'selected' : ''; ?>><?php echo $t('minute'); ?></option>
-                                </select>
-                            </div>
-                            <div class="col-6 col-sm-3 col-lg-2 align-self-end">
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="checkbox" id="vfPerSource" name="perSource" value="1" <?php echo isset($draft['perSource']) ? 'checked' : ''; ?>>
-                                    <label class="form-check-label" for="vfPerSource"><?php echo $t('per_source'); ?></label>
-                                </div>
-                            </div>
-                        </div>
-                    </details>
-                <?php } ?>
-                <p class="small text-muted mt-3 mb-2"><?php echo $t('rule_help') . ' ' . $t('unmatched_allowed'); ?></p>
-                <button type="submit" class="btn btn-primary"><?php echo $t('add'); ?></button>
+                <div class="vf-builder-foot">
+                    <span class="vf-panel-hint"><?php echo $fw_t('rule_help') . ' ' . $fw_t('unmatched_allowed'); ?></span>
+                    <button type="submit" class="btn btn-primary vf-btn vf-submit">
+                        <?php echo $fw_icon('plus'); ?>
+                        <span><?php echo $fw_t('add'); ?></span>
+                    </button>
+                </div>
                 <?php $this->Form->end(); ?>
             </div>
-        </div>
-
-        <?php if ($admin) { ?>
-            <div class="card vf-firewall-card">
-                <div class="card-header">
-                    <strong><?php echo $t('attach'); ?></strong>
-                </div>
-                <div class="card-body">
-                    <p class="text-muted small"><?php echo $t('attach_help'); ?></p>
-                    <?php $start('attach'); ?>
-                    <div class="row g-3 align-items-end">
-                        <div class="col-sm-6 col-lg-4">
-                            <label class="form-label small text-muted" for="vfRulesetId"><?php echo $t('ruleset_id'); ?></label>
-                            <input class="form-control" type="number" min="1" required name="ruleset_id" id="vfRulesetId">
-                        </div>
-                        <div class="col-sm-auto">
-                            <button class="btn btn-outline-primary" type="submit" data-message="<?php echo $t('confirm_attach'); ?>"
-                                onclick="return confirm(this.dataset.message)"><?php echo $t('attach'); ?></button>
-                        </div>
-                    </div>
-                    <?php $this->Form->end(); ?>
-                </div>
-            </div>
-        <?php } ?>
-    <?php } ?>
+        </section>
     <?php } ?>
 </div>

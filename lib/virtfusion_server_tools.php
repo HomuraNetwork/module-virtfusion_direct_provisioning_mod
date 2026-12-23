@@ -13,16 +13,43 @@ trait VirtfusionModServerTools
         return $id && $row ? [$row, $id, $this->getServerApiFromRow($row)] : null;
     }
 
-    private function toolsView($name, array $values)
+    private function toolsView($name, array $values, string $portal = '')
     {
         $this->view = new View($name, 'default');
         $this->view->base_uri = $this->base_uri;
         $this->view->setDefaultView('components' . DS . 'modules' . DS . 'virtfusion_direct_provisioning_mod' . DS);
+        // Blesta 6.1 CORE-5879 for plugins: when the active template ships its own
+        // view directory (e.g. Meridian), prefer a matching file in
+        // views/<template>/ and keep falling back to views/default/ otherwise.
+        $theme_dir = $this->moduleThemeDir($portal);
+        if ($theme_dir !== null
+            && file_exists(
+                (defined('ROOTWEBDIR') ? ROOTWEBDIR : '')
+                . 'components' . DS . 'modules' . DS . 'virtfusion_direct_provisioning_mod' . DS
+                . 'views' . DS . $theme_dir . DS . $name . '.pdt'
+            )) {
+            $this->view->setView($name, $theme_dir);
+        }
         Loader::loadHelpers($this, ['Form', 'Html']);
         foreach ($values as $key => $value) {
             $this->view->set($key, $value);
         }
         return $this->view->fetch();
+    }
+
+    private function moduleThemeDir(string $portal)
+    {
+        if ($portal === '' || !class_exists('\\Blesta\\Core\\Util\\Common\\Classes\\Controller')) {
+            return null;
+        }
+        $dir = null;
+        try {
+            $dir = \Blesta\Core\Util\Common\Classes\Controller::getThemeDir($portal);
+        } catch (Throwable $e) {
+            $dir = null;
+        }
+        return is_string($dir) && preg_match('/^[a-z][a-z0-9_]*$/i', $dir) && $dir !== 'default'
+            ? $dir : null;
     }
 
     private function toolsData($reply)
@@ -95,12 +122,12 @@ trait VirtfusionModServerTools
 
     public function tabAdminFirewall($package, $service, $get = null, $post = null, $files = null)
     {
-        return $this->toolsView('firewall', $this->firewallPage($package, $service, (array) $post, true));
+        return $this->toolsView('admin_firewall', $this->firewallPage($package, $service, (array) $post, true), 'admin');
     }
 
     public function tabFirewall($package, $service, $get = null, $post = null, $files = null)
     {
-        return $this->toolsView('firewall', $this->firewallPage($package, $service, (array) $post, false));
+        return $this->toolsView('firewall', $this->firewallPage($package, $service, (array) $post, false), 'client');
     }
 
     private function firewallPage($package, $service, array $post, bool $admin)

@@ -72,8 +72,14 @@ trait VirtfusionModNetwork
                         $address_list[] = $formatted;
                     }
                 }
-                foreach ((array) ($ip->addresses ?? []) as $addr) {
-                    $formatted = $this->formatIpv6Display($addr, $cidr);
+                foreach ((array) ($ip->addresses ?? []) as $entry) {
+                    if (is_object($entry)) {
+                        $addr = $entry->address ?? ($entry->ip ?? null);
+                        $prefix = $entry->cidr ?? ($entry->prefix ?? $cidr);
+                        $formatted = $this->formatIpv6Display($addr, $prefix);
+                    } else {
+                        $formatted = $this->formatIpv6Display($entry, $cidr);
+                    }
                     if ($formatted !== null) {
                         $address_list[] = $formatted;
                     }
@@ -109,6 +115,9 @@ trait VirtfusionModNetwork
 
     private function formatIpv6Display($address, $prefix = null)
     {
+        if (is_object($address) || is_array($address)) {
+            return null;
+        }
         $address = trim((string) $address);
         if ($address === '') {
             return null;

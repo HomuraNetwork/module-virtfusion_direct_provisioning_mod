@@ -461,6 +461,7 @@ $lang['VirtfusionDirectProvisioningMod.firewall.counters'] = 'Show counters';
 $lang['VirtfusionDirectProvisioningMod.firewall.help'] = 'Saved changes take effect when applied or at the next boot. Review all pending changes before applying. Keep console access available.';
 $lang['VirtfusionDirectProvisioningMod.firewall.priority'] = 'Priority';
 $lang['VirtfusionDirectProvisioningMod.firewall.match'] = 'Protocol';
+$lang['VirtfusionDirectProvisioningMod.firewall.any'] = 'Any';
 $lang['VirtfusionDirectProvisioningMod.firewall.source'] = 'Source';
 $lang['VirtfusionDirectProvisioningMod.firewall.destination'] = 'Destination';
 $lang['VirtfusionDirectProvisioningMod.firewall.rule_action'] = 'Action';

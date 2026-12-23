@@ -4443,8 +4443,13 @@ class VirtfusionDirectProvisioningMod extends Module
             }
         }
         $network = $this->serverNetwork($server_data->data->network ?? null);
-        $ipv6_display = $network->ipv6_addresses[0]
-            ?? ($network->ipv6_blocks[0] ?? ($primary->ipv6[0]->subnet ?? null));
+        $primary_ipv6 = $this->orderedNetworkItems($primary->ipv6 ?? [])[0] ?? null;
+        $ipv6_display = $network->ipv6_addresses[0] ?? ($network->ipv6_blocks[0] ?? null);
+        if ($ipv6_display === null && isset($primary_ipv6->subnet)) {
+            $ipv6_display = isset($primary_ipv6->cidr) && is_numeric($primary_ipv6->cidr)
+                ? $primary_ipv6->subnet . '/' . $primary_ipv6->cidr
+                : $primary_ipv6->subnet;
+        }
         if ($ipv6_display !== null && $ipv6_display !== '') {
             $network_fields['virtfusion_ipv6_cidr'] = $ipv6_display;
         }
