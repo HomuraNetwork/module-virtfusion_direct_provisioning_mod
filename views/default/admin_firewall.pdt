@@ -41,7 +41,6 @@ require __DIR__ . '/firewall_common.php';
                     <div class="vf-hint"><?php echo $fw_t('owner_help'); ?></div>
                 </div>
                 <div class="vf-cluster">
-                    <?php $fw_state_chip($owner, 'allowed', 'not_allowed'); ?>
                     <?php $fw_button($owner ? 'revoke' : 'grant', null, true, $owner ? 'danger' : 'primary'); ?>
                 </div>
             </div>
@@ -55,7 +54,6 @@ require __DIR__ . '/firewall_common.php';
                 <div class="vf-cluster">
                     <span class="vf-title"><?php echo $fw_icon('network'); ?><span class="text-muted"><?php echo $fw_t($nic->role); ?></span>
                         <code class="vf-if-tag"><?php echo $fw_esc($nic->name ?: $nic->tag); ?></code></span>
-                    <?php $fw_state_chip($nic->enabled); ?>
                     <?php if ($nic->pending === true) { ?>
                         <span class="badge vf-chip vf-chip--warn"><?php echo $fw_t('pending'); ?></span>
                     <?php } ?>
@@ -83,6 +81,11 @@ require __DIR__ . '/firewall_common.php';
                             <?php echo $fw_icon('plus'); ?> <?php echo $fw_t('add'); ?>
                         </summary>
                         <div class="vf-add-panel">
+                            <div class="vf-popout-head">
+                                <span class="vf-title"><?php echo $fw_icon('plus'); ?><?php echo $fw_t('new_rule'); ?></span>
+                                <button type="button" class="vf-popout-close" data-vf-fw-close
+                                    aria-label="<?php echo $fw_t('close'); ?>" title="<?php echo $fw_t('close'); ?>">&times;</button>
+                            </div>
                             <?php $fw_start('add'); ?>
                             <p class="small text-muted mb-2"><?php echo $fw_t('admin_locked_help'); ?></p>
                             <div class="row">
@@ -181,7 +184,7 @@ require __DIR__ . '/firewall_common.php';
                             <div class="vf-builder-foot">
                                 <span class="vf-hint"><?php echo $fw_t('rule_help') . ' ' . $fw_t('unmatched_allowed'); ?></span>
                                 <button type="submit" class="btn btn-sm btn-primary">
-                                    <?php echo $fw_icon('plus'); ?> <?php echo $fw_t('add'); ?>
+                                    <?php echo $fw_icon('check'); ?> <?php echo $fw_t('save_rule'); ?>
                                 </button>
                             </div>
                             <?php $this->Form->end(); ?>
@@ -207,6 +210,11 @@ require __DIR__ . '/firewall_common.php';
                                 <?php echo $fw_icon('clip'); ?> <?php echo $fw_t('attach'); ?>
                             </summary>
                             <div class="vf-add-panel">
+                                <div class="vf-popout-head">
+                                    <span class="vf-title"><?php echo $fw_icon('clip'); ?><?php echo $fw_t('attach'); ?></span>
+                                    <button type="button" class="vf-popout-close" data-vf-fw-close
+                                        aria-label="<?php echo $fw_t('close'); ?>" title="<?php echo $fw_t('close'); ?>">&times;</button>
+                                </div>
                                 <p class="small text-muted mb-2"><?php echo $fw_t('attach_help'); ?></p>
                                 <?php $fw_start('attach'); ?>
                                 <div class="vf-cluster">
@@ -214,9 +222,9 @@ require __DIR__ . '/firewall_common.php';
                                         <label class="vf-f-label" for="vfRulesetId"><?php echo $fw_t('ruleset_id'); ?></label>
                                         <input class="form-control" type="number" min="1" required name="ruleset_id" id="vfRulesetId">
                                     </div>
-                                    <button type="submit" class="btn btn-sm btn-outline-primary"
+                                    <button type="submit" class="btn btn-sm btn-primary"
                                         data-message="<?php echo $fw_t('confirm_attach'); ?>" onclick="return confirm(this.dataset.message)">
-                                        <?php echo $fw_icon('clip'); ?> <?php echo $fw_t('attach'); ?>
+                                        <?php echo $fw_icon('clip'); ?> <?php echo $fw_t('attach_submit'); ?>
                                     </button>
                                 </div>
                                 <?php $this->Form->end(); ?>
@@ -227,4 +235,5 @@ require __DIR__ . '/firewall_common.php';
             </details>
         <?php } ?>
     <?php } ?>
+    <script src="<?php echo $this->Html->safe(($fw_asset_dir ?? '') . 'js/firewall.js'); ?>"></script>
 </div>

@@ -7,7 +7,7 @@
  *  $native, $draft, $switchable
  *
  * Provides: $fw_icon, $fw_esc, $fw_t, $fw_start, $fw_button, $fw_icon_button,
- * $fw_state_chip, $fw_user_rules, $fw_managed_rules, $fw_render_rules
+ * $fw_user_rules, $fw_managed_rules, $fw_render_rules
  */
 
 $fw_paths = [
@@ -57,7 +57,7 @@ $fw_start = function ($op, $ruleId = null) use ($nic) {
 $fw_op_icons = [
     'enable' => 'power', 'disable' => 'power', 'apply' => 'sync',
     'grant' => 'user', 'revoke' => 'ban', 'attach' => 'clip',
-    'rule_on' => 'power', 'rule_off' => 'power', 'delete' => 'trash'
+    'delete' => 'trash'
 ];
 $fw_button = function ($op, $ruleId = null, $confirm = false, $style = 'primary')
 use ($fw_start, $fw_t, $fw_esc, $fw_icon, $fw_op_icons) {
@@ -79,13 +79,6 @@ use ($fw_start, $fw_t, $fw_esc, $fw_icon, $fw_op_icons) { ?>
     </button>
     <?php $this->Form->end();
 };
-$fw_state_chip = function ($value, $onKey = 'enabled', $offKey = 'disabled') use ($fw_t) { ?>
-    <span class="badge vf-chip <?php echo $value === true ? 'vf-chip--on'
-        : ($value === false ? 'vf-chip--off' : 'vf-chip--warn'); ?>">
-        <span class="vf-dot <?php echo $value === true ? 'vf-dot--on' : ($value === false ? 'vf-dot--off' : 'vf-dot--unknown'); ?>"></span>
-        <?php echo is_bool($value) ? $fw_t($value ? $onKey : $offKey) : ' — '; ?>
-    </span>
-<?php };
 // Segmented radio group (plain CSS on radio inputs, no Bootstrap JS/classes).
 $fw_segment = function ($name, array $choices, $current) use ($fw_esc, $fw_t) { ?>
     <div class="vf-seg" role="radiogroup" aria-label="<?php echo $fw_t($name); ?>">
@@ -112,7 +105,7 @@ unset($fw_rule);
 $fw_dir_icons = ['in' => 'dir-in', 'out' => 'dir-out', 'both' => 'dir-both'];
 $fw_act_icons = ['allow' => 'check', 'deny' => 'ban', 'reject' => 'arrow'];
 $fw_render_rules = function (array $fw_ruleList, $fw_emptyKey, $fw_show_priority)
-use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button, $fw_state_chip) {
+use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button) {
     // Show rules in the order they execute. Keep the API objects untouched.
     $sorted = array_values($fw_ruleList);
     usort($sorted, static fn($left, $right)
@@ -141,7 +134,6 @@ use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button, $fw_state_chip)
                 <?php foreach ($sorted as $fw_rule) {
                     $fw_managed = ($fw_rule->locked ?? null) !== false || isset($fw_rule->rulesetId);
                     $fw_rid = (int) $fw_rule->id;
-                    $fw_rule_enabled = $fw_rule->enabled ?? null;
                     $fw_action = strtolower((string) ($fw_rule->action ?? ''));
                     $fw_protocol = strtolower((string) ($fw_rule->protocol ?? ''));
                     $fw_direction = strtolower((string) ($fw_rule->direction ?? ''));
@@ -205,20 +197,13 @@ use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button, $fw_state_chip)
                         <td class="vf-right">
                             <div class="vf-rule-tools">
                                 <?php if ($fw_managed) { ?>
-                                    <?php $fw_state_chip($fw_rule_enabled, 'on', 'off'); ?>
                                     <span class="vf-locked" title="<?php echo $fw_t('locked'); ?>">
                                         <?php echo $fw_icon('lock'); ?><?php echo $fw_t('locked'); ?>
                                     </span>
                                 <?php } else { ?>
-                                    <?php if ($fw_rule_enabled === false) {
-                                        $fw_state_chip(false, 'on', 'off');
-                                    } ?>
                                     <?php if ($admin && $fw_show_priority && isset($fw_rule->priority)) { ?>
                                         <span class="vf-pri"><?php echo (int) $fw_rule->priority; ?></span>
                                     <?php } ?>
-                                    <?php if (is_bool($fw_rule_enabled)) {
-                                        $fw_icon_button($fw_rule_enabled ? 'rule_off' : 'rule_on', $fw_rid, 'primary');
-                                    } ?>
                                     <?php $fw_icon_button('delete', $fw_rid, 'danger', true); ?>
                                 <?php } ?>
                             </div>
@@ -239,7 +224,6 @@ use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button, $fw_state_chip)
 .vf-fw {
     /* Meridian first, Paradigm second, plain fallbacks for the classic client theme. */
     --fw-line: var(--border-color, #dfe3ec);
-    --fw-soft: var(--body-bg, rgba(15, 23, 42, .03));
     --fw-ink: var(--text-primary, inherit);
     --fw-muted: var(--text-muted, #6c757d);
     --fw-blue: var(--primary, var(--accent-color, #0d6efd));
@@ -248,7 +232,6 @@ use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button, $fw_state_chip)
     font-size: .92rem;
 }
 .vf-fw * { box-sizing: border-box; }
-.vf-fw hr { border-color: var(--fw-line); opacity: 1; }
 .vf-fw code { font-family: var(--fw-mono); word-break: break-all; }
 .vf-fw .vf-ic { width: 1em; height: 1em; flex: 0 0 auto; }
 .vf-fw .vf-f-label { font-size: .74rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--fw-muted); margin-bottom: .28rem; display: block; }
@@ -258,29 +241,18 @@ use ($admin, $native, $fw_t, $fw_esc, $fw_icon, $fw_icon_button, $fw_state_chip)
 .vf-fw .vf-http { color: var(--fw-muted); }
 /* Semantic chips: rgba tints work over light and dark surfaces alike. */
 .vf-fw .vf-chip { font-weight: 650; }
-.vf-fw .vf-chip--on { background: rgba(25, 135, 84, .14); color: #14663f; border: 1px solid rgba(25, 135, 84, .3); }
 .vf-fw .vf-chip--off { background: rgba(15, 23, 42, .06); color: var(--fw-muted); border: 1px solid rgba(15, 23, 42, .08); }
 .vf-fw .vf-chip--warn { background: rgba(255, 193, 7, .22); color: #6a4b00; border: 1px solid rgba(255, 193, 7, .45); }
-.vf-fw .vf-chip--soft { background: rgba(13, 110, 253, .1); color: var(--fw-blue); border: 1px solid rgba(13, 110, 253, .2); }
-html[data-theme="dark"] .vf-fw .vf-chip--on,
-html[data-bs-theme="dark"] .vf-fw .vf-chip--on { background: rgba(25, 135, 84, .28); color: #6ee7b7; }
 html[data-theme="dark"] .vf-fw .vf-chip--off,
 html[data-bs-theme="dark"] .vf-fw .vf-chip--off { background: rgba(255, 255, 255, .08); color: #cbd5e1; border-color: rgba(255, 255, 255, .12); }
 html[data-theme="dark"] .vf-fw .vf-chip--warn,
 html[data-bs-theme="dark"] .vf-fw .vf-chip--warn { background: rgba(255, 193, 7, .3); color: #fde68a; }
-html[data-theme="dark"] .vf-fw .vf-chip--soft,
-html[data-bs-theme="dark"] .vf-fw .vf-chip--soft { background: rgba(13, 110, 253, .3); color: #93c5fd; }
-.vf-fw .vf-dot { width: .55rem; height: .55rem; border-radius: 50%; display: inline-block; }
-.vf-fw .vf-dot--on { background: #198754; box-shadow: 0 0 0 3px rgba(25, 135, 84, .16); }
-.vf-fw .vf-dot--off { background: #94a3b8; }
-.vf-fw .vf-dot--unknown { background: #f0ad4e; }
 .vf-fw .vf-if-tag { font-family: var(--fw-mono); font-size: .74rem; color: var(--fw-muted); }
 /* Rule table */
 .vf-fw .vf-rules-table { font-size: .86rem; }
 .vf-fw .vf-rules-table th { font-size: .68rem; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; color: var(--fw-muted); white-space: nowrap; }
 .vf-fw .vf-rules-table td { vertical-align: middle; }
 .vf-fw .vf-right { text-align: right; white-space: nowrap; }
-.vf-fw .vf-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .vf-fw .vf-act { letter-spacing: .06em; text-transform: uppercase; font-size: .7rem; }
 .vf-fw .vf-act--allow { background: rgba(25, 135, 84, .14); color: #14663f; }
 .vf-fw .vf-act--deny { background: rgba(220, 53, 69, .12); color: #a71d2a; }
@@ -314,16 +286,34 @@ html[data-bs-theme="dark"] .vf-fw .vf-act--none { color: #cbd5e1; }
 .vf-fw .vf-pair input.form-control { border-radius: 6px 0 0 6px; }
 .vf-fw .vf-pair input.vf-port-input { flex: 0 0 6.5rem; width: 6.5rem; border-left: 0; border-radius: 0 6px 6px 0; }
 .vf-fw .vf-pair .vf-sep { display: flex; align-items: center; padding: 0 .45rem; color: var(--fw-muted); border-top: 1px solid var(--fw-line); border-bottom: 1px solid var(--fw-line); font-size: .8rem; }
-/* Popout panes (details based, no JavaScript, identical in BS4 and BS5) */
-.vf-fw .vf-add-toggle { white-space: nowrap; }
-.vf-fw .vf-add-panel { border-top: 1px dashed var(--fw-line); margin-top: .8rem; padding-top: .8rem; }
+/* Popout dialogs: details + a small script open the panel as a centered overlay;
+   without JavaScript the same details still expands inline as a fallback. */
 .vf-fw details.vf-popout > summary { list-style: none; cursor: pointer; }
 .vf-fw details.vf-popout > summary::-webkit-details-marker { display: none; }
-.vf-fw details.vf-popout[open] > summary .vf-caret { transform: rotate(90deg); }
 .vf-fw .vf-caret { display: inline-flex; transition: transform .15s ease; color: var(--fw-muted); font-size: .75rem; }
+.vf-fw details.vf-panel[open] > summary .vf-caret { transform: rotate(90deg); }
 .vf-fw .vf-fold { border: 1px dashed var(--fw-line); border-radius: 6px; padding: .6rem .8rem; margin-top: .9rem; }
 .vf-fw .vf-fold > summary { display: flex; align-items: center; gap: .4rem; font-size: .78rem; font-weight: 650; color: var(--fw-muted); cursor: pointer; list-style: none; }
 .vf-fw .vf-fold > summary::-webkit-details-marker { display: none; }
+.vf-fw .vf-popout { display: inline-block; }
+.vf-fw .vf-add-toggle { white-space: nowrap; }
+.vf-fw .vf-add-panel { border-top: 1px dashed var(--fw-line); margin-top: .8rem; padding-top: .8rem; }
+.vf-fw .vf-popout-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .65rem; }
+.vf-fw .vf-popout-close { display: none; border: 0; background: transparent; color: var(--fw-muted); font-size: 1.25rem; line-height: 1; padding: .1rem .35rem; cursor: pointer; border-radius: 6px; }
+.vf-fw .vf-popout-close:hover { color: var(--fw-ink); background: rgba(15, 23, 42, .06); }
+.vf-fw details.vf-popout[data-vf-fw-open]::before {
+    content: ""; position: fixed; inset: 0; background: rgba(15, 23, 42, .55); z-index: 1040;
+}
+.vf-fw details.vf-popout[data-vf-fw-open] > .vf-add-panel {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: min(700px, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow: auto;
+    z-index: 1041; margin: 0; padding: 1.1rem 1.25rem;
+    background: var(--card-bg, var(--bg-card, #fff)); color: var(--text-primary, inherit);
+    border: 1px solid var(--fw-line); border-radius: 10px;
+    box-shadow: 0 18px 50px rgba(2, 6, 23, .35);
+}
+.vf-fw details.vf-popout[data-vf-fw-open] .vf-popout-close { display: inline-flex; align-items: center; justify-content: center; }
+.vf-fw details.vf-popout[data-vf-fw-open] > summary { visibility: hidden; }
 .vf-fw .vf-builder-foot {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem;
     margin-top: .95rem; padding-top: .8rem; border-top: 1px dashed var(--fw-line);

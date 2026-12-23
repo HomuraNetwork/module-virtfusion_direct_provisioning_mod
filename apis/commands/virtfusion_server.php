@@ -118,12 +118,6 @@ class VirtfusionServer
         return $this->api->submit($this->firewallPath($serverId, $tag) . '/rules', 'POST', $rule);
     }
 
-    public function setFirewallRuleEnabled($serverId, $tag, int $ruleId, bool $enabled)
-    {
-        return $this->api->submit($this->firewallPath($serverId, $tag) . '/rules/' . $ruleId,
-            'PUT', ['enabled' => $enabled]);
-    }
-
     public function deleteFirewallRule($serverId, $tag, int $ruleId)
     {
         return $this->api->submit($this->firewallPath($serverId, $tag) . '/rules/' . $ruleId, 'DELETE');

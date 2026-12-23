@@ -30,6 +30,12 @@ trait VirtfusionModServerTools
             )) {
             $this->view->setView($name, $theme_dir);
         }
+        // Static assets always come from views/default/, even when a template
+        // specific view directory overrides the template itself.
+        $values += [
+            'fw_asset_dir' => (defined('WEBDIR') ? WEBDIR : '/')
+                . 'components/modules/virtfusion_direct_provisioning_mod/views/default/'
+        ];
         Loader::loadHelpers($this, ['Form', 'Html']);
         foreach ($values as $key => $value) {
             $this->view->set($key, $value);
@@ -145,7 +151,7 @@ trait VirtfusionModServerTools
             [$row, $id, $api] = $context;
             $op = $post['vf_op'] ?? 'view';
             if (!is_string($op) || !in_array($op, [
-                'view', 'add', 'rule_on', 'rule_off', 'delete', 'apply',
+                'view', 'add', 'delete', 'apply',
                 'enable', 'disable', 'grant', 'revoke', 'attach'
             ], true) || (!$admin && in_array($op, ['grant', 'revoke', 'attach'], true))) {
                 return $denied;
@@ -245,7 +251,7 @@ trait VirtfusionModServerTools
                 }
                 $ruleId = $post['rule_id'] ?? '';
                 $rule = is_string($ruleId) ? ($byId[$ruleId] ?? null) : null;
-                if (in_array($op, ['rule_on', 'rule_off', 'delete'], true) && (!$rule
+                if ($op === 'delete' && (!$rule
                     || (!$admin && (($rule->locked ?? null) !== false || isset($rule->rulesetId))))) {
                     return $denied;
                 }
@@ -262,7 +268,6 @@ trait VirtfusionModServerTools
                     $reply = match ($op) {
                         'enable', 'disable' => $api->setFirewallEnabled($id, $nic->role, $op === 'enable'),
                         'add' => $api->addFirewallRule($id, $tag, $payload),
-                        'rule_on', 'rule_off' => $api->setFirewallRuleEnabled($id, $tag, (int) $ruleId, $op === 'rule_on'),
                         'delete' => $api->deleteFirewallRule($id, $tag, (int) $ruleId),
                         'attach' => $api->attachFirewallRuleset($id, $tag, $set),
                         'apply' => $api->applyFirewall($id, $tag)
@@ -274,7 +279,7 @@ trait VirtfusionModServerTools
                     // Saving a rule change applies it right away; some rules may still
                     // require a restart from the VirtFusion control panel.
                     if ($result['level'] === 'success'
-                        && in_array($op, ['enable', 'disable', 'add', 'rule_on', 'rule_off', 'delete', 'attach'], true)) {
+                        && in_array($op, ['enable', 'disable', 'add', 'delete', 'attach'], true)) {
                         $apply_reply = $api->applyFirewall($id, $tag);
                         $apply_result = $this->firewallResult('apply', $apply_reply);
                         $this->log($row->meta->hostname . '| firewall apply', $this->httpSummary($apply_reply)

@@ -176,11 +176,6 @@ $send('add', $tcp);
 assertSameValue('servers/42/firewall/1111111111/rules', $transport->writes[0][0] ?? null,
     'Local rule count does not override the VF service permission.');
 $transport->rules = array_slice($transport->rules, 0, 2);
-$transport->status = 200;
-$send('rule_off', ['rule_id' => '8']);
-assertSameValue([['servers/42/firewall/1111111111/rules/8', 'PUT', ['enabled' => false]],
-    ['servers/42/firewall/1111111111/apply', 'POST', []]],
-    $transport->writes, 'Owner may disable an unlocked rule and it is applied immediately.');
 $transport->status = 204;
 $send('delete', ['rule_id' => '8']);
 assertSameValue([['servers/42/firewall/1111111111/rules/8', 'DELETE', []],
@@ -237,7 +232,7 @@ $send('delete', ['rule_id' => '8']);
 assertSameValue([], $transport->writes, 'Missing lock flags cannot authorize a client change.');
 $transport->rules[1]['locked'] = false;
 $customer->status = 'suspended';
-$send('rule_on', ['rule_id' => '8']);
+$send('delete', ['rule_id' => '8']);
 assertSameValue([], $transport->writes, 'Suspended Blesta services cannot use owner actions.');
 $customer->status = 'active';
 $transport->server['hypervisor']['nfType'] = 1;
